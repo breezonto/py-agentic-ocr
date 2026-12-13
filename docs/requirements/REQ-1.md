@@ -50,7 +50,7 @@ tolerance cannot fix this.
 |---|---|
 | `none` | Geometric band sort. **Default**, unchanged from 0.1.0. |
 | `auto` | Gutter detection with conservative thresholds; falls back to `none` (and reports it) when the evidence is weak. |
-| `columns` | Same detector with looser thresholds, for pages where `auto` bails out. Still never invents a split: no gutter found → `none`. |
+| `columns` | Same detector with looser thresholds, in case `auto`'s conservative checks reject a real gutter. Still never invents a split: no gutter found → `none`. |
 
 Algorithm (`_detect_gutter` / `_order_columns` in `src/pocr/engine.py`):
 
@@ -74,6 +74,17 @@ Algorithm (`_detect_gutter` / `_order_columns` in `src/pocr/engine.py`):
 5. Each page reports `"layout": {"mode": "columns"|"none", "gutters": [x, …]}`;
    line `box` coordinates and the rest of the JSON schema are unchanged
    (additive field, `schema_version` stays 1).
+
+## Validation
+
+On the 22-page SWARM paper used for development, both `auto` and `columns`
+detect a gutter on 21 pages; only the title page (full-width title + 3-column
+author grid) falls back to `none`. On those pages the relaxed `columns`
+thresholds made no difference — they exist for pages with weaker evidence
+(short columns, large figures) rather than for this corpus. Verified by
+inspection: a body page's left column reads continuously before the right
+column starts, and a page containing Table 2 keeps the table rows in band order
+instead of splitting its numeric cell columns.
 
 ## Acceptance criteria
 

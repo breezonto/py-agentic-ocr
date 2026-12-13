@@ -357,8 +357,16 @@ def _order_columns(
     ordered: list[dict[str, Any]] = []
     gutters: list[float] = []
     for index, segment in enumerate(segments):
-        left = [line for line in segment if (_line_span(line) or (0, 0, gutter, 0))[2] <= gutter]
-        right = [line for line in segment if (_line_span(line) or (gutter, 0, gutter, 0))[0] >= gutter]
+        left: list[dict[str, Any]] = []
+        right: list[dict[str, Any]] = []
+        for line in segment:
+            span = _line_span(line)
+            # A line without geometry cannot be placed in a column; keep it on
+            # the left exactly once rather than duplicating it into both sides.
+            if span is None or span[2] <= gutter:
+                left.append(line)
+            else:
+                right.append(line)
         left_ordered, left_gutters = _order_columns(left, page_width, depth - 1, strict=strict)
         right_ordered, right_gutters = _order_columns(right, page_width, depth - 1, strict=strict)
         ordered.extend(left_ordered)
