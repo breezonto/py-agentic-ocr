@@ -26,6 +26,9 @@ fetched on demand — see [docs/MODELS.md](docs/MODELS.md).
 - **Layout-aware ordering (opt-in)** — `--layout auto|columns` detects a
   vertical gutter and reads column-major, so two-column papers come out as
   coherent text. The default (`none`) keeps the original geometric order.
+- **Album mode** — `pocr album` is a separate pipeline for picture-heavy PDFs
+  (artbooks, albums, art collections): page pictures plus sparse captions
+  become a card model (`cards.json`) and human-readable markdown (`album.md`).
 - **Stable JSON contract** — `schema_version: 1`, per-page dimensions, joined
   text, per-line text/score/box, and timings, so agents can reason about
   confidence and geometry instead of scraping text.
@@ -48,6 +51,7 @@ pocr samples/demo.png --json      # stable JSON
 pocr samples/two-column.png --layout auto   # column-major reading order
 pocr document.pdf --out out/      # one <name>.json per input
 pocr ./photos -r --format jsonl   # batch, one JSON object per line
+pocr album book.pdf --out outputs/book   # artbook: cards.json + album.md
 ./scripts/smoke.sh                # contract self-test
 ```
 
@@ -153,6 +157,74 @@ With `--json`, failures also print `{"ok": false, "error": {…}}` to stdout.
 `--format jsonl` prints one file object per line (with `meta` on the first) —
 preferred for large batches and streaming consumers.
 
+## Album mode (artbooks)
+
+`pocr album` is deliberately **separate from `pocr run`**: articles are read as
+text streams, artbooks as pictures with a little text. Each page becomes a
+**card** — the page picture plus its OCR text blocks, with pixel boxes and
+normalised anchors that preserve the picture/text proximity.
+
+```bash
+pocr album "Akira Club … Vol 1.pdf" "Akira Club … Vol 2.pdf" \
+  --out outputs/akira
+```
+
+Output per album:
+
+```
+outputs/akira/
+├── index.md                  # album index and counts
+├── vol-1/
+│   ├── album.md              # human-readable: image + captions per page
+│   ├── cards.json            # card model (schema_version 1)
+│   └── images/0001.jpg …     # one picture per page
+└── vol-2/…
+```
+
+How it works:
+
+- **Pictures** — when a page holds a single full-page JPEG (as both AKIRA
+  volumes do), the embedded JPEG is copied byte-exact: no re-render, no loss,
+  ~0.4 s/page including OCR. Other layouts fall back to rendering at `--dpi`.
+- **Text** — OCR runs on the native scan (default `--lang japan`,
+  `--min-confidence 0.5`), lines are clustered into blocks, and blocks are
+  ordered top-down (right-to-left for vertical Japanese columns).
+- **Cards** — stable ids (`p0001`), page order, neighbour links, `bbox_pt`,
+  per-block `bbox_px`/`anchor`/`zone`, and a `classification` of `artwork`,
+  `captioned`, or `text`.
+
+Abridged `cards.json`:
+
+```json
+{
+  "schema_version": 1,
+  "kind": "artbook-cards",
+  "album": {"title": "…", "pages": 130, "cards": 130, "lang": "japan"},
+  "cards": [{
+    "id": "p0001", "page": 1, "classification": "captioned",
+    "image": {"path": "images/0001.jpg", "width": 1280, "height": 1585,
+              "source": "embedded", "dpi": 300.0},
+    "text": "OTOMO KATSUHIRO\n\nTHE MEMORY OF AKIRA LIVES ON IN OUR HEARTS!",
+    "text_blocks": [{"zone": "top", "bbox_px": [879, 71, 1191, 148],
+                     "anchor": [0.81, 0.07], "text": "OTOMO KATSUHIRO",
+                     "lines": [{"text": "OTOMO KATSUHIRO", "score": 0.99,
+                                "box": [[879, 71], [1191, 71], [1191, 109], [879, 109]]}]}],
+    "stats": {"lines": 4, "blocks": 2, "text_area_ratio": 0.098},
+    "neighbors": {"prev": null, "next": "p0002"}
+  }]
+}
+```
+
+`album.md` uses the same ids as anchors (`<a id="p0001">`), an HTML comment with
+the card id/classification, the page image, and the text as blockquote
+paragraphs. The schema and the PureRef integration plan are in
+[docs/requirements/REQ-2.md](docs/requirements/REQ-2.md); canvas integration is
+not implemented.
+
+Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
+(render fallback), `--min-confidence 0.5`, `--det-limit-side-len 1280`,
+`--device`, `--no-fallback`, `--json`, `-q`.
+
 ## Performance (measured)
 
 On this machine: RTX 3060 Laptop (6 GB VRAM), WSL2, PP-OCRv6 medium det+rec.
@@ -164,6 +236,7 @@ On this machine: RTX 3060 Laptop (6 GB VRAM), WSL2, PP-OCRv6 medium det+rec.
 | 2336×1400 UI screenshot, 51 lines | ~0.4 s inference |
 | 22-page two-column paper PDF @ 200 DPI | ~64 s total (~2.9 s/page), 2,660 lines |
 | Gutter detection (`--layout auto`) | < 1 ms per page, no extra model |
+| Artbook album mode, 245 pages (2 volumes) | ~119 s total (~0.48 s/page), 180 MB images |
 | GPU utilisation during inference (sampled) | ~51 %, ~2.1 GB VRAM |
 | Disk | `.venv` 6.7 GB (bundled CUDA), models 133 MB |
 
@@ -202,6 +275,7 @@ device.
 
 ```bash
 ./scripts/smoke.sh        # version, GPU, OCR, exit codes, layout modes — ~8 s
+./scripts/test-album.sh   # album mode on a generated 2-page PDF — ~5 s
 ```
 
 There is no pytest suite yet; every contract check lives in `scripts/smoke.sh`
@@ -223,6 +297,10 @@ so it can run in a fresh environment. See
   (`ConvertPirAttribute2RuntimeAttribute not support`).
 - **No page parallelism.** Pages are processed sequentially in one process;
   lower `--pdf-dpi` for throughput.
+- **Album cards are page-level.** A collage page (e.g. a grid of cover
+  reproductions) becomes one card; splitting it into individual picture cards
+  needs picture segmentation (REQ-2 future work). Text printed inside artwork is
+  both visible in the image and repeated as OCR text in the markdown.
 - The upstream `paddleocr` binary also exists in `.venv/bin/paddleocr`
   (`doc2md` for Office documents, `api` for the cloud service).
 
@@ -234,3 +312,4 @@ so it can run in a fresh environment. See
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | file layout, debug loop, tests, coding rules, verification facts |
 | [docs/MODELS.md](docs/MODELS.md) | model sources, checksums, offline and multi-device deployment |
 | [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md) | multi-column reading order: `--layout` design, thresholds, limitations |
+| [docs/requirements/REQ-2.md](docs/requirements/REQ-2.md) | artbook card model, album mode, PureRef integration plan |

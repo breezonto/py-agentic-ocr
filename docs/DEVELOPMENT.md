@@ -15,9 +15,11 @@
 | `uv.lock` | Fully pinned resolution (89 packages, including NVIDIA runtime wheels). Commit it. |
 | `src/pocr/cli.py` | CLI: subcommands, input expansion, serialisers, exit-code mapping. |
 | `src/pocr/engine.py` | `OcrEngine`: model cache, device policy, PDF rendering, normalisation, reading order. |
+| `src/pocr/album.py` | Artbook pipeline: embedded-JPEG extraction, text-block clustering, `cards.json`, `album.md`, index. |
 | `src/pocr/__main__.py` | `python -m pocr` entry. |
 | `src/pocr/__init__.py` | `__version__`. |
 | `scripts/smoke.sh` | Contract test; the only test suite today. |
+| `scripts/test-album.sh` | Album-mode contract test on a generated two-page PDF. |
 | `scripts/make-samples.py` | Regenerates the committed sample images. |
 | `samples/` | `tiny.png` (smoke), `demo.png` (single column), `two-column.png` (REQ-1 fixture). |
 | `.dsh/skills/paddleocr/SKILL.md` | Agent skill (project copy; the installed copy lives in `~/.dsh/skills/paddleocr/`). |
@@ -54,6 +56,7 @@ edits take effect immediately; only `pyproject.toml` changes require
 
    ```bash
    ./scripts/smoke.sh
+   ./scripts/test-album.sh     # album mode (builds its own PDF fixture)
    ```
 
 4. For engine-level debugging, import the module and keep one pipeline alive
@@ -119,6 +122,9 @@ two-column assertion once REQ-1 lands.
    the first.
 7. `pocr missing.png` exits 3; `pocr --bogus` exits 2.
 8. `nvidia-smi` shows VRAM allocated while a large PDF is processing.
+9. `pocr album <artbook.pdf> --out /tmp/album --limit 4` writes
+   `<out>/<slug>/{album.md,cards.json,images/}` and `index.md`, with one card
+   per page and the page image copied from the PDF.
 
 ### Layout regression checks
 

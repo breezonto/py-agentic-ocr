@@ -1,0 +1,362 @@
+"""Artbook ("album") mode: page scans -> card model + human-readable markdown.
+
+Design notes
+------------
+Artbooks are picture-oriented: pages are usually one full-page scan, text is
+sparse (captions, cover copy, colophons), and there is no text layer. The
+card model therefore treats **a page as a card**: the extracted page image is
+the asset, and OCR text blocks are attached to it with their pixel boxes and
+normalised anchors, preserving the picture/text proximity.
+
+Page images are taken from the PDF's embedded JPEG when one image covers the
+page (these books are 1:1 scans), so no rasterisation loss or render cost is
+incurred; otherwise the page is rendered at `--dpi`.
+
+The output is deliberately self-contained per album:
+
+    <out>/<album>/
+        album.md
+        cards.json
+        images/0001.jpg ...
+
+Cards are keyed by page and expose stable ids (`p0001`) and neighbour links so a
+future canvas (e.g. dsh-plaza's PureRef view) can lay them out without re-parsing
+the markdown. That integration is not implemented here.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from PIL import Image
+
+from . import __version__
+from .engine import OcrEngine, _line_span, _order_reading_order
+
+CARDS_SCHEMA_VERSION = 1
+
+
+# --------------------------------------------------------------------- helpers
+
+
+def album_slug(stem: str) -> str:
+    match = re.search(r"vol(?:ume)?\.?\s*(\d+)\s*$", stem, re.IGNORECASE)
+    if match:
+        return f"vol-{int(match.group(1))}"
+    slug = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")
+    return slug[:60] or "album"
+
+
+def _build_blocks(
+    lines: list[dict[str, Any]],
+    width: int,
+    height: int,
+) -> tuple[list[dict[str, Any]], float]:
+    """Group OCR lines into spatially coherent blocks and attach geometry."""
+    if not lines:
+        return [], 0.0
+
+    spans = [_line_span(line) for line in lines]
+    heights = [span[3] - span[1] for span in spans if span]
+    median_height = sorted(heights)[len(heights) // 2] if heights else 8.0
+    threshold = max(8.0, 1.5 * median_height)
+
+    parent = list(range(len(lines)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i in range(len(lines)):
+        a = spans[i]
+        if a is None:
+            continue
+        for j in range(i + 1, len(lines)):
+            b = spans[j]
+            if b is None:
+                continue
+            x_overlap = min(a[2], b[2]) - max(a[0], b[0])
+            y_overlap = min(a[3], b[3]) - max(a[1], b[1])
+            x_gap = max(0.0, max(a[0], b[0]) - min(a[2], b[2]))
+            y_gap = max(0.0, max(a[1], b[1]) - min(a[3], b[3]))
+            stacked = y_gap <= threshold and x_overlap > 0
+            side_by_side = x_gap <= threshold and y_overlap > 0
+            if stacked or side_by_side:
+                union(i, j)
+
+    groups: dict[int, list[int]] = {}
+    for index in range(len(lines)):
+        groups.setdefault(find(index), []).append(index)
+
+    blocks: list[dict[str, Any]] = []
+    text_area = 0.0
+    for members in groups.values():
+        member_lines = [lines[index] for index in members]
+        member_spans = [spans[index] for index in members if spans[index] is not None]
+        if not member_spans:
+            continue
+        x0 = min(span[0] for span in member_spans)
+        y0 = min(span[1] for span in member_spans)
+        x1 = max(span[2] for span in member_spans)
+        y1 = max(span[3] for span in member_spans)
+        text_area += (x1 - x0) * (y1 - y0)
+
+        # Orientation belongs to the lines, not the bounding box: a stacked
+        # strip of horizontal lines is tall but still reads top-to-bottom.
+        widths = [span[2] - span[0] for span in member_spans]
+        line_heights = [span[3] - span[1] for span in member_spans]
+        vertical = sorted(line_heights)[len(line_heights) // 2] > \
+            1.5 * sorted(widths)[len(widths) // 2]
+        if vertical:
+            member_lines.sort(key=lambda line: (-min(p[0] for p in line["box"]),
+                                                min(p[1] for p in line["box"])))
+        else:
+            member_lines = _order_reading_order(member_lines)
+        text = "\n".join(line["text"] for line in member_lines)
+        blocks.append(
+            {
+                "zone": _zone((x0, y0, x1, y1), width, height),
+                "bbox_px": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
+                "anchor": [round((x0 + x1) / 2 / width, 4), round((y0 + y1) / 2 / height, 4)],
+                "text": text,
+                "lines": member_lines,
+            }
+        )
+
+    blocks.sort(key=lambda block: (block["bbox_px"][1], block["bbox_px"][0]))
+    ratio = min(1.0, text_area / max(1.0, width * height))
+    return blocks, ratio
+
+
+def _zone(box: tuple[float, float, float, float], width: int, height: int) -> str:
+    x0, y0, x1, y1 = box
+    if y1 <= 0.16 * height:
+        return "top"
+    if y0 >= 0.84 * height:
+        return "bottom"
+    if x1 <= 0.16 * width:
+        return "left"
+    if x0 >= 0.84 * width:
+        return "right"
+    return "center"
+
+
+def _extract_page_image(page: Any, target: Path, dpi: float) -> tuple[Image.Image, str, float | None]:
+    """Save one page image and return (PIL image, source, effective dpi).
+
+    Prefers the page's single embedded JPEG (byte-exact, no rendering). Falls
+    back to rendering the page when the layout is not a simple full-page scan.
+    """
+    import pypdfium2 as pdfium
+
+    page_width, page_height = page.get_size()
+    images = [obj for obj in page.get_objects() if isinstance(obj, pdfium.PdfImage)]
+    if len(images) == 1 and images[0].get_filters() == ["DCTDecode"]:
+        data = bytes(images[0].get_data())
+        target.write_bytes(data)
+        image = Image.open(io.BytesIO(data))
+        image.load()
+        effective_dpi = image.width / (page_width / 72.0)
+        return image.convert("RGB"), "embedded", effective_dpi
+
+    rendered = page.render(scale=dpi / 72.0).to_pil().convert("RGB")
+    rendered.save(target, "JPEG", quality=92)
+    return rendered, "render", dpi
+
+
+def _image_relative(path: Path, album_dir: Path) -> str:
+    try:
+        return path.relative_to(album_dir).as_posix()
+    except ValueError:  # pragma: no cover - defensive
+        return path.as_posix()
+
+
+# ------------------------------------------------------------------- pipeline
+
+
+def process_album(
+    source: Path,
+    out_root: Path,
+    engine: OcrEngine,
+    slug: str | None = None,
+    dpi: float = 200.0,
+    limit: int | None = None,
+    min_confidence: float = 0.5,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Process one PDF into `<out_root>/<slug>/{album.md,cards.json,images/}`."""
+    import pypdfium2 as pdfium
+
+    started = time.perf_counter()
+    album_dir = out_root / (slug or album_slug(source.stem))
+    images_dir = album_dir / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+
+    document = pdfium.PdfDocument(str(source))
+    try:
+        total = len(document)
+        pages = total if limit is None else min(limit, total)
+        cards: list[dict[str, Any]] = []
+        for index in range(pages):
+            page = document[index]
+            page_width, page_height = page.get_size()
+            target = images_dir / f"{index + 1:04d}.jpg"
+            image, origin, effective_dpi = _extract_page_image(page, target, dpi)
+            page.close()
+
+            result = engine.run_image(image, index)
+            image_width, image_height = result.width, result.height
+            blocks, text_ratio = _build_blocks(result.lines, image_width, image_height)
+            text = "\n\n".join(block["text"] for block in blocks)
+            if not blocks:
+                classification = "artwork"
+            elif len(result.lines) >= 20 or text_ratio >= 0.15:
+                classification = "text"
+            else:
+                classification = "captioned"
+
+            cards.append(
+                {
+                    "id": f"p{index + 1:04d}",
+                    "page": index + 1,
+                    "classification": classification,
+                    "image": {
+                        "path": _image_relative(target, album_dir),
+                        "width": image_width,
+                        "height": image_height,
+                        "source": origin,
+                        "dpi": round(effective_dpi, 1) if effective_dpi else None,
+                    },
+                    "bbox_pt": [0.0, 0.0, round(page_width, 2), round(page_height, 2)],
+                    "text": text,
+                    "text_blocks": blocks,
+                    "stats": {
+                        "lines": len(result.lines),
+                        "blocks": len(blocks),
+                        "text_area_ratio": round(text_ratio, 4),
+                    },
+                    "neighbors": {},
+                }
+            )
+            image.close()
+            if log is not None:
+                log(f"  {source.name} page {index + 1}/{pages} "
+                    f"({classification}, {len(blocks)} blocks)")
+    finally:
+        document.close()
+
+    for position, card in enumerate(cards):
+        card["neighbors"] = {
+            "prev": cards[position - 1]["id"] if position > 0 else None,
+            "next": cards[position + 1]["id"] if position + 1 < len(cards) else None,
+        }
+
+    volume_match = re.search(r"vol(?:ume)?\.?\s*(\d+)", source.stem, re.IGNORECASE)
+    album = {
+        "title": source.stem,
+        "source": str(source.resolve()),
+        "volume": int(volume_match.group(1)) if volume_match else None,
+        "pages": pages,
+        "cards": len(cards),
+        "lang": engine.lang,
+        "min_confidence": min_confidence,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generator": {"name": "pocr", "version": __version__},
+    }
+    cards_document = {
+        "schema_version": CARDS_SCHEMA_VERSION,
+        "kind": "artbook-cards",
+        "album": album,
+        "cards": cards,
+    }
+    (album_dir / "cards.json").write_text(
+        json.dumps(cards_document, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    _write_markdown(album_dir, album, cards)
+
+    summary = {
+        "title": source.stem,
+        "dir": album_dir.name,
+        "source": str(source),
+        "pages": pages,
+        "cards": len(cards),
+        "with_text": sum(1 for card in cards if card["text"]),
+        "text_pages": sum(1 for card in cards if card["classification"] == "text"),
+        "images": pages,
+        "elapsed_s": round(time.perf_counter() - started, 1),
+    }
+    return summary
+
+
+def _write_markdown(album_dir: Path, album: dict[str, Any], cards: list[dict[str, Any]]) -> None:
+    out: list[str] = [
+        f"# {album['title']}",
+        "",
+        f"> Artbook · {album['pages']} pages · {album['cards']} cards · "
+        f"OCR `{album['lang']}` · generated by pocr {__version__}",
+        "",
+        f"Source: `{album['source']}`",
+        "",
+    ]
+    for card in cards:
+        out.append(f'<a id="{card["id"]}"></a>')
+        out.append("")
+        out.append(
+            f'<!-- pocr-card id={card["id"]} classification={card["classification"]} '
+            f'blocks={len(card["text_blocks"])} -->'
+        )
+        out.append("")
+        out.append(f"## Page {card['page']}")
+        out.append("")
+        out.append(f"![Page {card['page']}]({card['image']['path']})")
+        out.append("")
+        if card["text"]:
+            for block in card["text_blocks"]:
+                for line in block["text"].splitlines():
+                    out.append(f"> {line}")
+                out.append(">")
+            out.pop()  # drop the trailing empty quote marker
+            out.append("")
+        out.append("---")
+        out.append("")
+    (album_dir / "album.md").write_text("\n".join(out), encoding="utf-8")
+
+
+def write_index(out_root: Path, summaries: list[dict[str, Any]]) -> Path:
+    total_pages = sum(item["pages"] for item in summaries)
+    total_cards = sum(item["cards"] for item in summaries)
+    rows = [
+        f"| [{item['title']}]({item['dir']}/album.md) | {item['pages']} | "
+        f"{item['cards']} | {item['with_text']} |"
+        for item in summaries
+    ]
+    body = [
+        "# Artbook albums",
+        "",
+        f"> {len(summaries)} album(s) · {total_pages} pages · {total_cards} cards · "
+        f"generated by pocr {__version__}",
+        "",
+        "Each album has `album.md` (human-readable) and `cards.json` "
+        "(picture-oriented card model with text anchors).",
+        "",
+        "| Album | Pages | Cards | Pages with text |",
+        "|---|---|---|---|",
+        *rows,
+        "",
+    ]
+    target = out_root / "index.md"
+    target.write_text("\n".join(body), encoding="utf-8")
+    return target

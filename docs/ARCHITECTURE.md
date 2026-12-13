@@ -65,6 +65,7 @@ argv ──▶ expand_inputs()                       files, directories, recursi
 |---|---|
 | `src/pocr/cli.py` | Argument parsing (`run`/`info`/`warmup`/`version`), input expansion, progress on stderr, and all output serialisation (text/markdown/json/jsonl). Knows nothing about Paddle beyond the `OcrEngine` interface. |
 | `src/pocr/engine.py` | `OcrEngine`: pins the model cache, picks the device, builds the `PaddleOCR` pipeline, rasterises PDFs, runs inference, normalises results, sorts reading order, writes sidecars. Also exposes `env_info()` and the module-level helpers used by `pocr info`. |
+| `src/pocr/album.py` | Artbook pipeline: page-image extraction, OCR text-block clustering, card model (`cards.json`), markdown (`album.md`), and the album index. |
 | `src/pocr/__main__.py` | `python -m pocr` entry point. |
 | `src/pocr/__init__.py` | Version only. |
 
@@ -170,6 +171,52 @@ avoids surprises when `~/.paddlex` is shared with other Paddle tools. See
   `meta` on the first line; `text` and `markdown` are human-oriented.
 - Exit codes: 0 success, 2 usage, 3 bad input, 4 engine failure, 130 interrupt.
   JSON mode additionally prints `{"ok": false, "error": …}` on failure.
+
+## Album mode (artbooks)
+
+`pocr album` is a second pipeline, not a flag on `run`: artbooks invert the
+usual priority (pictures first, text second), and the output shape is a card
+model rather than a text document.
+
+```
+PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300 dpi)
+                  │no
+                  └──▶ render page @ --dpi ──▶ JPEG
+                              │
+                              ▼
+                    OcrEngine.run_image()      det+rec, layout none
+                              │
+                              ▼
+              cluster lines → blocks (proximity, orientation)
+                              │
+                              ▼
+           card {image, text_blocks[bbox_px, anchor, zone], stats}
+                              │
+                 ┌────────────┴─────────────┐
+                 ▼                          ▼
+           cards.json                album.md (anchors + images + quotes)
+```
+
+- **Picture unit** — one page = one embedded image in both AKIRA volumes, so a
+  page is the card. If a page is not a single full-page JPEG (multi-image or
+  vector), it is rendered at `--dpi` and the whole page becomes the card.
+- **Text blocks** — OCR lines are merged by proximity: stacked lines when the
+  vertical gap ≤ 1.5 × median line height and they overlap horizontally;
+  side-by-side lines when the horizontal gap meets the same threshold with
+  vertical overlap. Block orientation is decided from the *lines* (tall thin
+  boxes ⇒ vertical Japanese, read right-to-left); everything else uses the
+  band sorter.
+- **Proximity data** — each block keeps its pixel `bbox_px` and a normalised
+  `anchor` (block centre ÷ page size), plus a coarse `zone`. These are the
+  fields a future canvas (dsh-plaza PureRef view) would use for image cards and
+  text notes; no integration exists yet.
+- **Classification** — `artwork` (no lines), `text` (≥ 20 lines or ≥ 15 % text
+  area), otherwise `captioned`.
+- **Cost** — ~0.4–0.6 s/page on the RTX 3060 (japan model, native 300 dpi);
+  embedded JPEGs make image output a copy, not a rasterisation.
+
+See [REQ-2](requirements/REQ-2.md) for the card schema and future work
+(collage splitting, PureRef integration).
 
 ## Extension points
 

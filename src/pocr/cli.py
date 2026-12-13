@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .album import album_slug, process_album, write_index
 from .engine import (
     IMAGE_SUFFIXES,
     LAYOUT_MODES,
@@ -40,7 +41,7 @@ from .engine import (
 )
 
 SCHEMA_VERSION = 1
-COMMANDS = {"run", "info", "warmup", "version"}
+COMMANDS = {"run", "album", "info", "warmup", "version"}
 
 
 def _eprint(*args: object, **kwargs: object) -> None:
@@ -266,6 +267,103 @@ def cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_album(args: argparse.Namespace) -> int:
+    started = time.perf_counter()
+    try:
+        sources = [Path(item).expanduser().resolve() for item in args.inputs]
+        missing = [str(path) for path in sources if not path.is_file()]
+        if missing:
+            raise InputError("no such file: " + ", ".join(missing))
+        unsupported = [str(path) for path in sources if path.suffix.lower() != ".pdf"]
+        if unsupported:
+            raise InputError("album mode expects PDF files: " + ", ".join(unsupported))
+
+        out_root = Path(args.out).expanduser().resolve()
+        out_root.mkdir(parents=True, exist_ok=True)
+        if not args.quiet:
+            _eprint(f"pocr album: {len(sources)} album(s) -> {out_root}")
+
+        engine = OcrEngine(
+            lang=args.lang,
+            device=args.device,
+            allow_cpu_fallback=not args.no_fallback,
+            drop_below=args.min_confidence,
+            quiet=args.quiet,
+            det_limit_side_len=args.det_limit_side_len,
+        ).load()
+
+        summaries = []
+        used: set[str] = set()
+        for source in sources:
+            slug = album_slug(source.stem)
+            candidate, suffix = slug, 2
+            while candidate in used:
+                candidate = f"{slug}-{suffix}"
+                suffix += 1
+            used.add(candidate)
+            if not args.quiet:
+                _eprint(f"pocr album: {source.name}")
+            summary = process_album(
+                source,
+                out_root,
+                engine,
+                slug=candidate,
+                dpi=args.dpi,
+                limit=args.limit,
+                min_confidence=args.min_confidence,
+                log=(lambda message: _eprint(f"pocr:{message}")) if not args.quiet else None,
+            )
+            summaries.append(summary)
+            if not args.quiet:
+                _eprint(
+                    f"pocr album: {candidate}: {summary['pages']} pages, "
+                    f"{summary['with_text']} with text, {summary['elapsed_s']}s"
+                )
+
+        index = write_index(out_root, summaries)
+        elapsed = time.perf_counter() - started
+        totals = {
+            "albums": len(summaries),
+            "pages": sum(item["pages"] for item in summaries),
+            "cards": sum(item["cards"] for item in summaries),
+            "with_text": sum(item["with_text"] for item in summaries),
+            "elapsed_s": round(elapsed, 1),
+        }
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "album_mode": True,
+                        "schema_version": 1,
+                        "out": str(out_root),
+                        "index": str(index),
+                        "albums": summaries,
+                        "totals": totals,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        else:
+            print(
+                f"album: {totals['albums']} book(s), {totals['pages']} pages, "
+                f"{totals['cards']} cards ({totals['with_text']} with text) "
+                f"-> {out_root} [{elapsed:.1f}s]"
+            )
+            for summary in summaries:
+                print(
+                    f"  {summary['dir']}: {summary['pages']} pages, "
+                    f"{summary['with_text']} with text, "
+                    f"{summary['text_pages']} text pages"
+                )
+        return 0
+    except OcrError as exc:
+        return _emit_error(args, str(exc), exc.exit_code)
+    except KeyboardInterrupt:
+        return 130
+
+
 def cmd_warmup(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     try:
@@ -360,6 +458,31 @@ def build_parser() -> argparse.ArgumentParser:
     warmup.add_argument("--json", action="store_true")
     warmup.add_argument("-q", "--quiet", action="store_true")
     warmup.set_defaults(handler=cmd_warmup)
+
+    album = sub.add_parser(
+        "album",
+        help="artbook mode: page scans -> cards.json + album.md",
+        description="Turn picture-heavy PDFs (artbooks, albums) into a page-card "
+                    "JSON model and human-readable markdown with images and captions.",
+    )
+    album.add_argument("inputs", nargs="+", metavar="PDF", help="artbook PDF file(s)")
+    album.add_argument("--out", required=True, metavar="DIR",
+                       help="output directory for cards.json, album.md, and images/")
+    album.add_argument("--lang", default="japan", choices=LANGS,
+                       help="OCR language (default: japan; Japanese + Latin)")
+    album.add_argument("--dpi", type=float, default=200.0,
+                       help="fallback render DPI when a page is not a single embedded JPEG")
+    album.add_argument("--limit", type=int, default=None, metavar="N",
+                       help="only process the first N pages (testing)")
+    album.add_argument("--min-confidence", type=float, default=0.5,
+                       help="drop OCR lines below this score (default: 0.5)")
+    album.add_argument("--det-limit-side-len", type=int, default=1280,
+                       help="text detector long-side limit (default: 1280, native scan size)")
+    album.add_argument("--device", default="auto", choices=["auto", "gpu", "gpu:0", "cpu"])
+    album.add_argument("--no-fallback", action="store_true")
+    album.add_argument("--json", action="store_true", help="machine-readable run summary")
+    album.add_argument("-q", "--quiet", action="store_true")
+    album.set_defaults(handler=cmd_album)
 
     ver = sub.add_parser("version", help="print pocr version")
     ver.set_defaults(handler=cmd_version)

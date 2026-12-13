@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Album-mode contract check: builds a tiny two-page PDF, runs `pocr album`,
+# and asserts the card model, images, markdown, and index.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+POCR="${POCR:-pocr}"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+uv run python - "$WORK/test.pdf" <<'PY'
+import sys
+from PIL import Image, ImageDraw, ImageFont
+
+font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 56)
+pages = []
+for label in ("ALBUM CARD ONE", "ALBUM CARD TWO"):
+    image = Image.new("RGB", (800, 1000), "white")
+    draw = ImageDraw.Draw(image)
+    draw.text((60, 80), label, fill="black", font=font)
+    draw.rectangle((60, 200, 740, 900), outline="black", width=4)
+    pages.append(image)
+pages[0].save(sys.argv[1], save_all=True, append_images=pages[1:], resolution=200)
+PY
+
+"$POCR" album "$WORK/test.pdf" --out "$WORK/out" --lang en --min-confidence 0.3 -q
+
+python3 - "$WORK/out" <<'PY'
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+cards_path = next(root.glob("*/cards.json"))
+data = json.loads(cards_path.read_text(encoding="utf-8"))
+assert data["schema_version"] == 1 and data["kind"] == "artbook-cards", data["kind"]
+assert len(data["cards"]) == 2, len(data["cards"])
+for card in data["cards"]:
+    image = cards_path.parent / card["image"]["path"]
+    assert image.exists(), image
+    assert card["bbox_pt"][2] > 0 and card["bbox_pt"][3] > 0
+    assert card["neighbors"]["next"] or card["page"] == 2
+markdown = next(root.glob("*/album.md")).read_text(encoding="utf-8")
+assert "ALBUM CARD ONE" in markdown and "ALBUM CARD TWO" in markdown
+assert '<a id="p0001">' in markdown
+assert (root / "index.md").exists()
+print("album test passed:", cards_path.relative_to(root))
+PY

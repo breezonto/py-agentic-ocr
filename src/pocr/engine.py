@@ -416,6 +416,7 @@ class OcrEngine:
         drop_below: float | None = None,
         quiet: bool = False,
         layout: str = "none",
+        det_limit_side_len: int | None = None,
     ) -> None:
         if layout not in LAYOUT_MODES:
             raise ValueError(f"invalid layout mode: {layout!r}")
@@ -425,6 +426,7 @@ class OcrEngine:
         self.drop_below = drop_below
         self.quiet = quiet
         self.layout = layout
+        self.det_limit_side_len = det_limit_side_len
         self.cache_home = _pin_model_cache()
 
         self.requested_device = device or "auto"
@@ -436,6 +438,8 @@ class OcrEngine:
             use_textline_orientation=use_textline_orientation,
             text_rec_score_thresh=score_thresh if score_thresh is not None else 0.0,
         )
+        if det_limit_side_len is not None:
+            self._flags["text_det_limit_side_len"] = det_limit_side_len
         self.pipeline = None
         self.device = "cpu"
         self.fallback_reason: str | None = None
@@ -517,6 +521,10 @@ class OcrEngine:
         return PaddleOCR(**kwargs)
 
     # -- inference -------------------------------------------------------
+    def run_image(self, image: Any, index: int = 0) -> PageResult:
+        """OCR a single PIL image / ndarray and return one normalised page."""
+        return self._run_image(image, index)
+
     def run_file(self, path: Path, pdf_dpi: float = 200.0) -> FileResult:
         from PIL import Image
 

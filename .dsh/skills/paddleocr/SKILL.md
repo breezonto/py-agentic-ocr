@@ -29,6 +29,7 @@ pocr scan.png                             # plain text on stdout
 pocr scan.png --json                      # stable JSON (schema_version 1)
 pocr doc.pdf --out out/                   # one <name>.json per input
 pocr paper.pdf --layout auto              # column-major order for two columns
+pocr album book.pdf --out out/album       # artbook: cards.json + album.md
 pocr ./photos -r --format jsonl --quiet   # batch, one JSON object per line
 pocr info --json                          # versions, GPU, model cache
 pocr warmup                               # download models + GPU probe
@@ -37,6 +38,12 @@ pocr warmup                               # download models + GPU probe
 Key flags: `--lang ch|en|japan|korean|...` (default `ch`, which also reads
 English), `--device auto|gpu|cpu`, `--pdf-dpi 200`, `--min-confidence 0.6`,
 `--ocr-version PP-OCRv5`, `--layout none|auto|columns`, `-q`.
+
+For artbooks/albums (picture-heavy PDFs), use `pocr album` instead of
+`pocr run`: it extracts each page picture (byte-exact when the page is one
+embedded JPEG), clusters sparse OCR text into blocks with pixel boxes and
+normalised anchors, and writes `cards.json` (page cards) plus human-readable
+`album.md` with the images. Defaults: `--lang japan`, `--min-confidence 0.5`.
 
 Exit codes: `0` ok, `2` usage, `3` bad/missing input, `4` engine (model/CUDA)
 failure. On failure with `--json`, stdout still contains

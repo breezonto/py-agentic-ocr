@@ -11,6 +11,7 @@ Any task that needs text from an image, screenshot, scan, or PDF should call
 ```bash
 pocr FILE_OR_DIR... [--json|--format jsonl] [--out DIR] [--min-confidence X]
 pocr paper.pdf --layout auto     # column-major order for two-column pages
+pocr album book.pdf --out DIR    # artbooks: cards.json + album.md + images/
 pocr info --json        # GPU, versions, model cache
 pocr warmup             # fetch models + GPU probe
 ```

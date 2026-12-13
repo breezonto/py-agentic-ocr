@@ -1,6 +1,6 @@
 [project]
 name = "py-agentic-ocr"
-version = "0.2.0"
+version = "0.3.0"
 description = "GPU PaddleOCR packaged for agents: uv-managed environment and the pocr CLI"
 requires-python = ">=3.12,<3.13"
 dependencies = [
