@@ -1,0 +1,437 @@
+"""OCR engine wrapper around PaddleOCR, tuned for unattended/agent use.
+
+Responsibilities:
+  * locate and pin the model cache inside this project,
+  * select the GPU when one is visible (with optional CPU fallback),
+  * render PDF pages to images,
+  * normalize PaddleOCR results into a small, stable JSON schema.
+
+The JSON schema produced here is the contract the CLI documents; keep it stable.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import time
+import warnings
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+# PaddleOCR's model downloads are extremely chatty on stderr; tame C++/Paddle logs
+# before any paddle import happens.
+os.environ.setdefault("GLOG_minloglevel", "2")
+os.environ.setdefault("FLAGS_minloglevel", "2")
+os.environ.setdefault("FLAGS_call_stack_level", "0")
+os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
+# Keep model-download chatter out of stderr.
+os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+# Paddle warns about a missing ccache on every import; irrelevant for inference.
+warnings.filterwarnings("ignore", message="No ccache found.*")
+
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".gif"}
+PDF_SUFFIXES = {".pdf"}
+SUPPORTED_SUFFIXES = IMAGE_SUFFIXES | PDF_SUFFIXES
+
+# PaddleOCR language codes accepted by `lang=` in v3.8.
+LANGS = (
+    "ch", "en", "japan", "korean", "chinese_cht", "ta", "te", "ka", "latin",
+    "arabic", "cyrillic", "devanagari",
+)
+OCR_VERSIONS = ("PP-OCRv6", "PP-OCRv5", "PP-OCRv4", "PP-OCRv3")
+
+
+def project_root() -> Path:
+    """Repository root: <root>/src/pocr/engine.py -> <root>."""
+    env = os.environ.get("POCR_HOME")
+    if env:
+        return Path(env).expanduser().resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+def models_dir() -> Path:
+    env = os.environ.get("POCR_MODELS_DIR")
+    if env:
+        return Path(env).expanduser().resolve()
+    return project_root() / "models"
+
+
+def _pin_model_cache() -> Path:
+    """Force PaddleX to keep downloaded models inside this project."""
+    target = models_dir() / "paddlex"
+    target.mkdir(parents=True, exist_ok=True)
+    os.environ["PADDLE_PDX_CACHE_HOME"] = str(target)
+    return target
+
+
+@dataclass
+class PageResult:
+    index: int
+    width: int
+    height: int
+    lines: list[dict[str, Any]] = field(default_factory=list)
+    elapsed_s: float = 0.0
+
+    @property
+    def text(self) -> str:
+        return "\n".join(line["text"] for line in self.lines)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "index": self.index,
+            "width": self.width,
+            "height": self.height,
+            "text": self.text,
+            "lines": self.lines,
+            "elapsed_s": round(self.elapsed_s, 3),
+        }
+
+
+@dataclass
+class FileResult:
+    path: str
+    kind: str
+    pages: list[PageResult] = field(default_factory=list)
+    elapsed_s: float = 0.0
+
+    @property
+    def text(self) -> str:
+        return "\n\n".join(page.text for page in self.pages if page.text)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "kind": self.kind,
+            "pages": [page.to_dict() for page in self.pages],
+            "elapsed_s": round(self.elapsed_s, 3),
+        }
+
+
+class OcrError(RuntimeError):
+    """An error with a CLI exit code attached."""
+
+    exit_code = 4
+
+
+class InputError(OcrError):
+    exit_code = 3
+
+
+def expand_inputs(paths: Iterable[str], recursive: bool = False) -> list[Path]:
+    """Expand files and directories into a deduplicated, ordered file list."""
+    found: list[Path] = []
+    for raw in paths:
+        path = Path(raw).expanduser()
+        if path.is_dir():
+            pattern = "**/*" if recursive else "*"
+            found.extend(
+                sorted(
+                    p for p in path.glob(pattern)
+                    if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES
+                )
+            )
+        elif path.is_file():
+            found.append(path)
+        else:
+            raise InputError(f"no such file or directory: {raw}")
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for path in found:
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(resolved)
+    if not unique:
+        raise InputError("no supported input files (images: "
+                         + ", ".join(sorted(IMAGE_SUFFIXES)) + "; pdf)")
+    return unique
+
+
+def _to_bgr(image: Any) -> Any:
+    """Normalise a PIL image or an RGB ndarray to a BGR uint8 array for PaddleOCR."""
+    import numpy as np
+
+    if hasattr(image, "convert"):
+        image = image.convert("RGB")
+    array = np.asarray(image)
+    if array.ndim == 2:
+        array = np.stack([array] * 3, axis=-1)
+    if array.shape[-1] == 4:
+        array = array[..., :3]
+    if array.dtype != np.uint8:
+        array = array.astype(np.uint8)
+    return np.ascontiguousarray(array[:, :, ::-1])
+
+
+def _payload(result: Any) -> dict[str, Any]:
+    """Extract a flat dict from a PaddleOCR result object across 3.x versions."""
+    data: Any = getattr(result, "json", None)
+    if callable(data):
+        data = data()
+    if not isinstance(data, dict) and hasattr(result, "to_dict"):
+        data = result.to_dict()
+    if not isinstance(data, dict):
+        raise OcrError(f"unsupported OCR result type: {type(result)!r}")
+    inner = data.get("res")
+    if isinstance(inner, dict):
+        data = inner
+    return data
+
+
+def _xy(points: Any) -> list[list[float]]:
+    out: list[list[float]] = []
+    for point in points:
+        x, y = float(point[0]), float(point[1])
+        out.append([round(x, 1), round(y, 1)])
+    return out
+
+
+def _order_reading_order(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sort lines top-to-bottom, left-to-right, tolerating slight vertical jitter."""
+    if not lines:
+        return lines
+    heights = [max(p[1] for p in line["box"]) - min(p[1] for p in line["box"]) for line in lines]
+    tolerance = max(4.0, 0.5 * sorted(heights)[len(heights) // 2])
+    lines = sorted(lines, key=lambda line: min(p[1] for p in line["box"]))
+    ordered: list[dict[str, Any]] = []
+    band: list[dict[str, Any]] = []
+    band_center: float | None = None
+    for line in lines:
+        center = sum(p[1] for p in line["box"]) / len(line["box"])
+        if band_center is None or abs(center - band_center) <= tolerance:
+            band.append(line)
+            band_center = center if band_center is None else (band_center * (len(band) - 1) + center) / len(band)
+        else:
+            ordered.extend(sorted(band, key=lambda item: min(p[0] for p in item["box"])))
+            band, band_center = [line], center
+    ordered.extend(sorted(band, key=lambda item: min(p[0] for p in item["box"])))
+    return ordered
+
+
+class OcrEngine:
+    """Single PaddleOCR pipeline reused across files and pages."""
+
+    def __init__(
+        self,
+        lang: str = "ch",
+        ocr_version: str | None = None,
+        device: str | None = None,
+        allow_cpu_fallback: bool = True,
+        use_doc_orientation_classify: bool = False,
+        use_doc_unwarping: bool = False,
+        use_textline_orientation: bool = False,
+        score_thresh: float | None = None,
+        drop_below: float | None = None,
+        quiet: bool = False,
+    ) -> None:
+        self.lang = lang
+        self.ocr_version = ocr_version
+        self.allow_cpu_fallback = allow_cpu_fallback
+        self.drop_below = drop_below
+        self.quiet = quiet
+        self.cache_home = _pin_model_cache()
+
+        self.requested_device = device or "auto"
+        self._flags = dict(
+            lang=lang,
+            ocr_version=ocr_version,
+            use_doc_orientation_classify=use_doc_orientation_classify,
+            use_doc_unwarping=use_doc_unwarping,
+            use_textline_orientation=use_textline_orientation,
+            text_rec_score_thresh=score_thresh if score_thresh is not None else 0.0,
+        )
+        self.pipeline = None
+        self.device = "cpu"
+        self.fallback_reason: str | None = None
+        self.init_elapsed_s = 0.0
+
+    # -- device handling -------------------------------------------------
+    @staticmethod
+    def gpu_count() -> int:
+        try:
+            import paddle  # noqa: F401
+            return int(paddle.device.cuda.device_count())
+        except Exception:
+            return 0
+
+    @staticmethod
+    def gpu_name() -> str | None:
+        try:
+            import paddle
+            if paddle.device.cuda.device_count() > 0:
+                return str(paddle.device.cuda.get_device_name(0))
+        except Exception:
+            pass
+        return None
+
+    def _device_candidates(self) -> list[str]:
+        auto = self.requested_device == "auto"
+        want_gpu = auto or self.requested_device.startswith("gpu")
+        candidates: list[str] = []
+        if want_gpu and (auto or self.requested_device in ("gpu", "gpu:0")):
+            if self.gpu_count() > 0:
+                candidates.append("gpu:0")
+        if not candidates and want_gpu and not auto:
+            candidates.append(self.requested_device)
+        if auto or want_gpu:
+            candidates.append("cpu")
+        elif not candidates:
+            candidates.append(self.requested_device)
+        return candidates
+
+    def load(self) -> "OcrEngine":
+        """Instantiate the pipeline, trying GPU first and falling back if asked."""
+        start = time.perf_counter()
+        errors: list[str] = []
+        for device in self._device_candidates():
+            try:
+                engine = self._make_pipeline(device)
+                self.pipeline = engine
+                self.device = device
+                break
+            except Exception as exc:  # paddlex raises a variety of exception types
+                errors.append(f"{device}: {type(exc).__name__}: {exc}")
+                if device == "cpu" or not self.allow_cpu_fallback:
+                    raise OcrError("PaddleOCR failed to initialise (" + "; ".join(errors) + ")") from exc
+        if self.pipeline is None:
+            raise OcrError("PaddleOCR failed to initialise (" + "; ".join(errors) + ")")
+        self.init_elapsed_s = time.perf_counter() - start
+        return self
+
+    def _make_pipeline(self, device: str):
+        import logging
+
+        from paddleocr import PaddleOCR  # imported lazily: slow and GPU-dependent
+
+        # PaddleX installs a verbose root logger; keep HTTP/model chatter off stderr.
+        for noisy in ("httpx", "httpcore", "urllib3", "huggingface_hub", "filelock"):
+            logging.getLogger(noisy).setLevel(logging.ERROR)
+        if self.quiet:
+            logging.getLogger("paddlex").setLevel(logging.WARNING)
+
+        kwargs: dict[str, Any] = {k: v for k, v in self._flags.items() if v is not None}
+        kwargs["use_doc_orientation_classify"] = self._flags["use_doc_orientation_classify"]
+        kwargs["use_doc_unwarping"] = self._flags["use_doc_unwarping"]
+        kwargs["use_textline_orientation"] = self._flags["use_textline_orientation"]
+        kwargs["device"] = device
+        if device == "cpu":
+            # Paddle 3.x oneDNN PIR path crashes on some CPUs
+            # ("ConvertPirAttribute2RuntimeAttribute not support"); plain CPU works.
+            kwargs["enable_mkldnn"] = False
+        return PaddleOCR(**kwargs)
+
+    # -- inference -------------------------------------------------------
+    def run_file(self, path: Path, pdf_dpi: float = 200.0) -> FileResult:
+        from PIL import Image
+
+        start = time.perf_counter()
+        suffix = path.suffix.lower()
+        result = FileResult(path=str(path), kind="pdf" if suffix in PDF_SUFFIXES else "image")
+
+        if suffix in PDF_SUFFIXES:
+            for index, image in enumerate(_render_pdf(path, pdf_dpi)):
+                result.pages.append(self._run_image(image, index))
+        else:
+            with Image.open(path) as image:
+                rgb = image.convert("RGB")
+                result.pages.append(self._run_image(rgb, 0))
+        result.elapsed_s = time.perf_counter() - start
+        return result
+
+    def _run_image(self, image: Any, index: int) -> PageResult:
+        start = time.perf_counter()
+        array = _to_bgr(image)
+        height, width = array.shape[:2]
+        raw = self.pipeline.predict(array)
+        payloads = [_payload(item) for item in raw]
+
+        lines: list[dict[str, Any]] = []
+        for payload in payloads:
+            texts = payload.get("rec_texts") or []
+            scores = payload.get("rec_scores") or []
+            polys = payload.get("rec_polys")
+            if polys is None:
+                polys = payload.get("dt_polys") or []
+            for i, text in enumerate(texts):
+                text = str(text)
+                if not text.strip():
+                    continue
+                score = float(scores[i]) if i < len(scores) else 0.0
+                if self.drop_below is not None and score < self.drop_below:
+                    continue
+                box = _xy(polys[i]) if i < len(polys) else []
+                lines.append({"text": text, "score": round(score, 4), "box": box})
+
+        page = PageResult(
+            index=index,
+            width=width,
+            height=height,
+            lines=_order_reading_order(lines),
+            elapsed_s=time.perf_counter() - start,
+        )
+        return page
+
+    # -- descriptive metadata -------------------------------------------
+    def env_info(self) -> dict[str, Any]:
+        from importlib.metadata import PackageNotFoundError, version
+
+        def ver(name: str) -> str | None:
+            try:
+                return version(name)
+            except PackageNotFoundError:
+                return None
+
+        import paddle
+
+        cuda_version = getattr(paddle.version, "cuda", None)
+        if callable(cuda_version):
+            cuda_version = cuda_version()
+        cudnn_version = getattr(paddle.version, "cudnn", None)
+        if callable(cudnn_version):
+            cudnn_version = cudnn_version()
+
+        return {
+            "device": self.device,
+            "requested_device": self.requested_device,
+            "gpu_count": self.gpu_count(),
+            "gpu_name": self.gpu_name(),
+            "paddle_version": ver("paddlepaddle-gpu") or paddle.__version__,
+            "paddleocr_version": ver("paddleocr"),
+            "compiled_with_cuda": bool(paddle.device.is_compiled_with_cuda()),
+            "cuda_version": cuda_version,
+            "cudnn_version": cudnn_version,
+            "model_cache": str(self.cache_home),
+            "lang": self.lang,
+            "ocr_version": self.ocr_version,
+            "init_elapsed_s": round(self.init_elapsed_s, 2),
+        }
+
+
+def _render_pdf(path: Path, dpi: float) -> Iterable[Any]:
+    """Yield PIL RGB images for each PDF page using the bundled pypdfium2."""
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as exc:  # pragma: no cover
+        raise OcrError("PDF input requires pypdfium2; run `uv sync` in the project") from exc
+
+    document = pdfium.PdfDocument(str(path))
+    try:
+        for index in range(len(document)):
+            page = document[index]
+            bitmap = page.render(scale=dpi / 72.0)
+            yield bitmap.to_pil().convert("RGB")
+            page.close()
+    finally:
+        document.close()
+
+
+def write_outputs(result: FileResult, out_dir: Path) -> Path:
+    """Persist one file's JSON next to the others, mirroring its name."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / (Path(result.path).stem + ".json")
+    import json
+
+    target.write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    return target

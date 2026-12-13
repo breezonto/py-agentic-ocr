@@ -1,0 +1,153 @@
+# py-agentic-ocr — Development Guide
+
+## Requirements
+
+- Linux or WSL2 with an NVIDIA GPU and a CUDA 12.x-capable driver.
+- `uv` ≥ 0.12 (it also installs the pinned Python 3.12 interpreter).
+- Internet for `uv sync` and the first `pocr warmup`.
+- No system CUDA toolkit, no compilation: the wheels ship the runtime.
+
+## File layout
+
+| Path | Purpose |
+|---|---|
+| `pyproject.toml` | Project metadata, dependencies, Paddle CUDA 12.6 index, `pocr` entry point. |
+| `uv.lock` | Fully pinned resolution (89 packages, including NVIDIA runtime wheels). Commit it. |
+| `src/pocr/cli.py` | CLI: subcommands, input expansion, serialisers, exit-code mapping. |
+| `src/pocr/engine.py` | `OcrEngine`: model cache, device policy, PDF rendering, normalisation, reading order. |
+| `src/pocr/__main__.py` | `python -m pocr` entry. |
+| `src/pocr/__init__.py` | `__version__`. |
+| `scripts/smoke.sh` | Contract test; the only test suite today. |
+| `scripts/make-samples.py` | Regenerates the committed sample images. |
+| `samples/` | `tiny.png` (smoke), `demo.png` (single column), `two-column.png` (REQ-1 fixture). |
+| `.dsh/skills/paddleocr/SKILL.md` | Agent skill (project copy; the installed copy lives in `~/.dsh/skills/paddleocr/`). |
+| `AGENTS.md` | Instructions for coding agents working in this repo. |
+| `docs/` | Architecture, this guide, models, requirement specs. |
+| `models/` | Downloaded weights; **gitignored**, see [MODELS.md](MODELS.md). |
+| `.venv/` | uv environment; **gitignored** (~6.7 GB). |
+
+## Setup
+
+```bash
+cd /home/breezonto/workspace/ocr
+uv sync                                   # create/refresh .venv from uv.lock
+uv run pocr warmup                        # download models + GPU probe
+ln -sf "$PWD/.venv/bin/pocr" ~/.local/bin/pocr
+cp -r .dsh/skills/paddleocr ~/.dsh/skills/   # only after editing the skill
+```
+
+The project is installed **editable** (`uv pip show py-agentic-ocr`), so source
+edits take effect immediately; only `pyproject.toml` changes require
+`uv sync` (which also rewrites `uv.lock` when the dependency set changes).
+
+## Debug loop
+
+1. Edit `src/pocr/*.py`.
+2. Run the CLI directly — no reinstall needed:
+
+   ```bash
+   uv run pocr samples/demo.png --json -q
+   pocr samples/demo.png --json -q        # same, via ~/.local/bin symlink
+   ```
+
+3. Run the contract test whenever behaviour or output changes:
+
+   ```bash
+   ./scripts/smoke.sh
+   ```
+
+4. For engine-level debugging, import the module and keep one pipeline alive
+   (avoids paying the 3–4 s model load per call):
+
+   ```bash
+   uv run python - <<'PY'
+   from pocr.engine import OcrEngine
+   from pathlib import Path
+   e = OcrEngine().load()
+   print(e.device, e.init_elapsed_s)
+   r = e.run_file(Path("samples/demo.png"))
+   print(r.pages[0].text)
+   PY
+   ```
+
+There is no watch mode, server, or hot reload: each `pocr` run is a fresh
+process by design.
+
+## Testing
+
+`scripts/smoke.sh` is the contract test. It currently asserts:
+
+1. `pocr version` prints a version;
+2. `pocr info --json` reports a ready device (GPU when present);
+3. `samples/tiny.png` OCRs to `OCR TEST 123` in the JSON schema;
+4. a missing file exits **3** and emits `{"ok": false}`;
+5. markdown output contains the text.
+
+Add a check there when you add a flag or a schema field; keep it hermetic
+(cached models, no network, no GPU assumptions beyond a visible device). For
+layout work, extend the fixture set with `scripts/make-samples.py` and add a
+two-column assertion once REQ-1 lands.
+
+### Manual test checklist
+
+1. `pocr info` shows `device: gpu:0`, CUDA 12.6, cuDNN 9.5.1, and the model
+   cache path.
+2. `pocr samples/demo.png` prints the six lines; stderr shows the device line.
+3. `pocr samples/demo.png --json | jq .ok` is `true`; `jq .totals.lines` is 6.
+4. `pocr samples/two-column.png` prints the columns **interleaved** — this is
+   expected until REQ-1 ships; verify the `box` x-ranges distinguish columns.
+5. `pocr document.pdf --out /tmp/out` writes one `<name>.json` per input and a
+   combined stdout document.
+6. `pocr ./samples -r --format jsonl` emits one line per image, `meta` only on
+   the first.
+7. `pocr missing.png` exits 3; `pocr --bogus` exits 2.
+8. `nvidia-smi` shows VRAM allocated while a large PDF is processing.
+
+## Changing the JSON contract
+
+- Additive fields are fine; removing/renaming one requires bumping
+  `SCHEMA_VERSION` in `cli.py` and updating the README schema block, the skill,
+  and `AGENTS.md`.
+- Keep `ok`, `schema_version`, `engine`, `inputs[].pages[].lines[]`, and
+  `totals` stable — agents key on them.
+- Keep stdout pure: diagnostics go to `_eprint`.
+
+## Models during development
+
+- `pocr warmup` fetches PP-OCRv6 det+rec into `models/paddlex/`
+  (133 MB total; see [MODELS.md](MODELS.md) for checksums).
+- Delete `models/paddlex/official_models/<name>` to force a re-download.
+- `POCR_MODELS_DIR=/tmp/models` is handy for testing a clean cache without
+  touching the working one.
+- Never `git add models/`; the directory is ignored on purpose.
+
+## Git workflow
+
+- `uv.lock` and `pyproject.toml` are committed; `.venv/` and `models/` are not.
+- `.dsh/skills/` **is** committed (the skill is part of the deliverable).
+- Commit messages should name the contract impact, e.g.
+  `cli: add --layout columns, keep default ordering unchanged`.
+
+## Coding rules
+
+- Python 3.12, standard library plus the pinned dependencies; no new runtime
+  dependency without updating `pyproject.toml` and re-running `uv lock`.
+- `engine.py` may import `paddle`/`paddleocr` only lazily, inside methods, so
+  `pocr version` and argument errors stay fast.
+- Never write to `~/.paddlex`; `_pin_model_cache()` precedes every Paddle
+  import.
+- Keep every public flag documented in README and in
+  `.dsh/skills/paddleocr/SKILL.md`; after editing the skill, copy it to
+  `~/.dsh/skills/` (they are two copies on purpose).
+- Prefer explicit exit codes over exceptions escaping `main()`.
+
+## Useful verification facts
+
+- Device: `pocr info --json | jq '{device,gpu_name,cuda_version,cudnn_version}'`.
+- CUDA visibility inside the venv:
+  `uv run python -c "import paddle; print(paddle.device.cuda.device_count())"`.
+- Model revision files: `models/paddlex/official_models/*/inference.yml`.
+- Installed versions: `uv pip list | grep -Ei 'paddle|numpy|opencv|pillow'`.
+- Editable install: `uv pip show py-agentic-ocr | grep -i editable`.
+- Skill discovery: `ls ~/.dsh/skills/paddleocr/SKILL.md`; DSH lists the skill
+  in the session catalog on its next turn.

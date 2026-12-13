@@ -1,0 +1,52 @@
+# AGENTS.md — py-agentic-ocr
+
+GPU PaddleOCR packaged for agents. The `pocr` CLI is the product; the uv
+environment is the implementation detail.
+
+## Using OCR (do not write new glue)
+
+Any task that needs text from an image, screenshot, scan, or PDF should call
+`pocr` — it is on `PATH` (`~/.local/bin/pocr`), so no venv activation is needed:
+
+```bash
+pocr FILE_OR_DIR... [--json|--format jsonl] [--out DIR] [--min-confidence X]
+pocr info --json        # GPU, versions, model cache
+pocr warmup             # fetch models + GPU probe
+```
+
+- Parse stdout only: `--json` is one document, `jsonl` is one object per file
+  (`meta` on the first). Diagnostics go to stderr; add `-q` in pipelines.
+- Exit codes: `0` ok, `2` usage, `3` bad/missing input, `4` engine failure.
+- Lines are sorted geometrically: two-column pages interleave. Use per-line
+  `box` to split columns, or wait for `--layout` (REQ-1). Do not treat the
+  joined `.text` of a multi-column page as coherent prose.
+- Contract: [README.md](README.md); model sources:
+  [docs/MODELS.md](docs/MODELS.md); design:
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Repository rules
+
+- **Never commit weights or the environment.** `models/` and `.venv/` are
+  gitignored. Models are fetched with `pocr warmup`; deployment and offline
+  copies are covered by [docs/MODELS.md](docs/MODELS.md).
+- **Commit** `uv.lock`, `pyproject.toml`, `src/`, `scripts/`, `samples/`,
+  `docs/`, and both skill copies.
+- **Keep the JSON contract stable.** Additive fields are fine; anything else
+  bumps `SCHEMA_VERSION` in `src/pocr/cli.py` and must update README, the skill,
+  and this file.
+- **Two skill copies**: `.dsh/skills/paddleocr/SKILL.md` is the source; copy it
+  to `~/.dsh/skills/paddleocr/` after editing.
+- **Test with `./scripts/smoke.sh`** after CLI/engine changes; it runs in a few
+  seconds and needs only cached models.
+- **Do not silence stdout** with progress or logging; stdout is data.
+
+## Environment facts
+
+| Fact | Value |
+|---|---|
+| Project root | `/home/breezonto/workspace/ocr` |
+| Python | 3.12 (uv-managed) |
+| PaddlePaddle GPU | 3.3.1, CUDA 12.6 runtime, cuDNN 9.5.1 |
+| PaddleOCR | 3.8.0 (PP-OCRv6 medium det+rec) |
+| Model cache | `models/paddlex` (`POCR_MODELS_DIR` overrides) |
+| Recreate env | `uv sync && pocr warmup` |

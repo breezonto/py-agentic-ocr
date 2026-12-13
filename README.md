@@ -1,0 +1,225 @@
+# py-agentic-ocr
+
+GPU-accelerated [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)
+packaged so **agents can call OCR like any other shell tool**. The `pocr` CLI
+turns images, screenshots, scans, and PDFs into plain text or a stable JSON
+document, using the local GPU through a uv-managed, reproducible environment.
+
+```console
+$ pocr samples/demo.png
+py-agentic-ocr
+Agent-friendly OCR for screenshots, scans, and PDFs.
+...
+```
+
+Everything installs from `uv.lock`; model weights are **not** committed and are
+fetched on demand — see [docs/MODELS.md](docs/MODELS.md).
+
+## What it provides
+
+- **`pocr` CLI** — one command for images and PDFs, with `text`, `json`,
+  `jsonl`, and `markdown` output, machine-checkable exit codes, and silent
+  stderr (`-q`) so stdout stays parseable.
+- **GPU first** — PaddlePaddle 3.3.1 (CUDA 12.6 wheel, cuDNN 9.5.1) runs on the
+  local GPU; `--device auto` probes for a GPU and falls back to CPU only when
+  needed (and says so).
+- **Stable JSON contract** — `schema_version: 1`, per-page dimensions, joined
+  text, per-line text/score/box, and timings, so agents can reason about
+  confidence and geometry instead of scraping text.
+- **Project-local models** — PaddleX downloads into `models/paddlex/` (override
+  with `POCR_MODELS_DIR`) instead of polluting `~/.paddlex`, which makes offline
+  and multi-device deployment a directory copy.
+- **Agent discovery** — a DSH skill (global and project copies), plus
+  `AGENTS.md`, so future agents know `pocr` exists and how to call it.
+- **Self-check** — `scripts/smoke.sh` asserts version, GPU visibility, OCR,
+  failure semantics, and markdown output in a few seconds.
+
+## Quick start
+
+```bash
+cd /home/breezonto/workspace/ocr
+
+pocr info --json                  # GPU, versions, model cache
+pocr samples/demo.png             # plain text
+pocr samples/demo.png --json      # stable JSON
+pocr document.pdf --out out/      # one <name>.json per input
+pocr ./photos -r --format jsonl   # batch, one JSON object per line
+./scripts/smoke.sh                # contract self-test
+```
+
+If `~/.local/bin` is on `PATH` (it is in this environment), `pocr` works from any
+directory; the wrapper is `~/.local/bin/pocr → .venv/bin/pocr`.
+
+## Agent access
+
+1. **Skill** — `~/.dsh/skills/paddleocr/SKILL.md` describes when to use OCR and
+   the exact CLI contract; DSH publishes it in every session's skill catalog.
+   The project also keeps `.dsh/skills/paddleocr/SKILL.md` for fresh checkouts.
+2. **Project instructions** — `AGENTS.md` tells coding agents to shell out to
+   `pocr` instead of writing new OCR glue.
+3. **PATH** — no venv activation, no Python snippets needed.
+
+Typical agent call:
+
+```bash
+pocr /abs/file.pdf --json --quiet | jq -r '.inputs[].pages[].text'
+```
+
+## CLI
+
+```
+pocr [run] INPUT... [options]     # run is the default subcommand
+pocr info [--json]                # environment + GPU facts (no model load)
+pocr warmup [--json]              # fetch/verify models, run a GPU probe
+pocr version
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--lang` | `ch` | `ch`, `en`, `japan`, `korean`, `chinese_cht`, `latin`, `arabic`, `cyrillic`, `devanagari`, `ta`, `te`, `ka` |
+| `--ocr-version` | PaddleOCR default (PP-OCRv6) | pin `PP-OCRv6/5/4/3` |
+| `--device` | `auto` | `auto`, `gpu`, `gpu:0`, `cpu` |
+| `--no-fallback` | off | fail instead of degrading to CPU |
+| `--pdf-dpi` | `200` | PDF rasterisation DPI |
+| `--min-confidence` | none | drop lines below this score |
+| `--format` | `text` | `text`, `json`, `jsonl`, `markdown` |
+| `--json` | — | shorthand for `--format json` |
+| `--out DIR` | — | also write `<name>.json` per input |
+| `-r/--recursive` | off | recurse into directories |
+| `-q/--quiet` | off | silence progress and engine logs on stderr |
+
+Inputs may be images (`.png .jpg .jpeg .bmp .tif .tiff .webp .gif`), PDFs, or
+directories. Multiple inputs share one loaded pipeline.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 2 | usage error (bad flag / no input) |
+| 3 | input missing or unsupported |
+| 4 | OCR engine failure (model, CUDA, …) |
+| 130 | interrupted |
+
+With `--json`, failures also print `{"ok": false, "error": {…}}` to stdout.
+
+## JSON schema (`schema_version: 1`)
+
+```json
+{
+  "ok": true,
+  "schema_version": 1,
+  "engine": {
+    "name": "paddleocr",
+    "paddleocr_version": "3.8.0",
+    "device": "gpu:0",
+    "gpu_name": "NVIDIA GeForce RTX 3060 Laptop GPU",
+    "lang": "ch",
+    "ocr_version": null,
+    "model_cache": "/home/breezonto/workspace/ocr/models/paddlex",
+    "init_elapsed_s": 3.3
+  },
+  "inputs": [
+    {
+      "path": "/abs/path/samples/demo.png",
+      "kind": "image",
+      "pages": [
+        {
+          "index": 0,
+          "width": 900,
+          "height": 400,
+          "text": "py-agentic-ocr\nAgent-friendly OCR for screenshots, scans, and PDFs.",
+          "lines": [
+            {"text": "py-agentic-ocr", "score": 1.0,
+             "box": [[53.0, 63.0], [337.0, 60.0], [338.0, 97.0], [53.0, 99.0]]}
+          ],
+          "elapsed_s": 0.86
+        }
+      ],
+      "elapsed_s": 0.87
+    }
+  ],
+  "totals": {"files": 1, "pages": 1, "lines": 6, "elapsed_s": 4.14}
+}
+```
+
+`--format jsonl` prints one file object per line (with `meta` on the first) —
+preferred for large batches and streaming consumers.
+
+## Performance (measured)
+
+On this machine: RTX 3060 Laptop (6 GB VRAM), WSL2, PP-OCRv6 medium det+rec.
+
+| Workload | Result |
+|---|---|
+| Cold start (imports + model load) | 3.3–4.5 s |
+| `samples/demo.png` (900×400, 6 lines) | 0.86 s inference |
+| 2336×1400 UI screenshot, 51 lines | ~0.4 s inference |
+| 22-page two-column paper PDF @ 200 DPI | ~64 s total (~2.9 s/page), 2,660 lines |
+| GPU utilisation during inference (sampled) | ~51 %, ~2.1 GB VRAM |
+| Disk | `.venv` 6.7 GB (bundled CUDA), models 133 MB |
+
+## Requirements
+
+- Linux or WSL2 with an NVIDIA GPU and a CUDA 12.x-capable driver. PaddlePaddle
+  publishes no macOS GPU wheels, and Windows needs its own Paddle index.
+- [`uv`](https://docs.astral.sh/uv/) ≥ 0.12.
+- ~8 GB free disk (CUDA runtime dominates), 16 GB RAM recommended.
+- Internet for `uv sync` and the first `pocr warmup` (Hugging Face).
+
+## Install
+
+```bash
+cd /home/breezonto/workspace/ocr
+uv sync                                   # venv + GPU PaddlePaddle + PaddleOCR
+uv run pocr warmup                        # fetch models, validate GPU
+ln -sf "$PWD/.venv/bin/pocr" ~/.local/bin/pocr
+mkdir -p ~/.dsh/skills && cp -r .dsh/skills/paddleocr ~/.dsh/skills/
+```
+
+`pyproject.toml` pins the CUDA 12.6 wheel index for PaddlePaddle, and
+`uv.lock` pins every transitive version (including the NVIDIA runtime wheels).
+
+## Models
+
+Not committed to git (binary weights, upstream licensing, 133 MB). They are
+fetched into `models/paddlex/` by the first run or `pocr warmup`, and the whole
+directory is relocatable.
+
+[docs/MODELS.md](docs/MODELS.md) covers repositories, sizes and checksums,
+`POCR_MODELS_DIR`, offline/mirror deployment, and reproduction on another
+device.
+
+## Test
+
+```bash
+./scripts/smoke.sh        # version, GPU, OCR, exit 3, markdown — ~5 s
+```
+
+There is no pytest suite yet; every contract check lives in `scripts/smoke.sh`
+so it can run in a fresh environment. See
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for how to extend it.
+
+## Caveats
+
+- **Reading order is geometric.** On two-column documents the columns
+  interleave, e.g. `samples/two-column.png` prints left/right/left/right. Every
+  line keeps its `box`, so consumers can split columns themselves; a `--layout`
+  mode is specified in
+  [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md).
+- **CPU mode** works (`--device cpu`) but disables MKLDNN: the Paddle 3.x
+  oneDNN PIR path crashes on some CPUs
+  (`ConvertPirAttribute2RuntimeAttribute not support`).
+- **No page parallelism.** Pages are processed sequentially in one process;
+  lower `--pdf-dpi` for throughput.
+- The upstream `paddleocr` binary also exists in `.venv/bin/paddleocr`
+  (`doc2md` for Office documents, `api` for the cloud service).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | process/data flow, module boundaries, ordering, device selection, extension points |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | file layout, debug loop, tests, coding rules, verification facts |
+| [docs/MODELS.md](docs/MODELS.md) | model sources, checksums, offline and multi-device deployment |
+| [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md) | multi-column reading order: limitation and future `--layout` mode |

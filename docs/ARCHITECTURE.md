@@ -1,0 +1,173 @@
+# py-agentic-ocr — Architecture
+
+## Overview
+
+`py-agentic-ocr` is a thin, opinionated wrapper around PaddleOCR, packaged as a
+uv project. Its job is to turn "here is an image or a PDF" into "here is a
+stable result on stdout" without requiring callers to know anything about
+Paddle, CUDA, or the PaddleX pipeline API.
+
+```
+                   ┌──────────────────────────────────────────────┐
+ stdin/args ──────▶│ cli.py                                       │
+                   │  argparse, input expansion, output format    │
+                   └───────────────┬──────────────────────────────┘
+                                   │ OcrEngine(...).run_file(path)
+                   ┌───────────────▼──────────────────────────────┐
+                   │ engine.py                                    │
+                   │  device selection · PDF rasterisation ·      │
+                   │  result normalisation · reading-order sort   │
+                   └──────┬──────────────────────────┬────────────┘
+                          │                          │
+              ┌───────────▼─────────┐   ┌────────────▼─────────────┐
+              │ pypdfium2           │   │ PaddleOCR (PaddleX)      │
+              │ PDF page → PIL RGB  │   │ det + rec pipelines      │
+              └─────────────────────┘   └────────────┬─────────────┘
+                                                     │
+                                      ┌──────────────▼─────────────┐
+                                      │ paddlepaddle-gpu 3.3.1     │
+                                      │ CUDA 12.6 / cuDNN 9.5      │
+                                      └────────────────────────────┘
+```
+
+`pocr` deliberately has **no daemon, no database, and no network service**. Each
+invocation is a process: parse args → expand inputs → load the pipeline once →
+OCR every input → serialise. That makes it trivial to use from agent shells,
+cron, `xargs`, and pipelines, at the cost of a ~3–4 s model load per invocation.
+
+## Data pipeline
+
+```
+argv ──▶ expand_inputs()                       files, directories, recursion
+            │
+            ▼
+        OcrEngine.load()                       device probe → PaddleOCR(...)
+            │                                  (GPU first, CPU fallback)
+            ▼
+   ┌── image ──┐        ┌──────── PDF ────────┐
+   │ PIL open │        │ pypdfium2 render     │
+   │ → BGR    │        │ (dpi/72 scale) → BGR │
+   └────┬─────┘        └──────────┬───────────┘
+        └────────────┬────────────┘
+                     ▼
+        pipeline.predict(BGR ndarray)          det → rec, per page
+                     ▼
+        _payload(result) → rec_texts/rec_scores/rec_polys
+                     ▼
+        reading-order sort → PageResult ──▶ FileResult
+                     ▼
+   text | markdown | json | jsonl            (+ optional --out sidecars)
+```
+
+### Module boundaries
+
+| Module | Responsibility |
+|---|---|
+| `src/pocr/cli.py` | Argument parsing (`run`/`info`/`warmup`/`version`), input expansion, progress on stderr, and all output serialisation (text/markdown/json/jsonl). Knows nothing about Paddle beyond the `OcrEngine` interface. |
+| `src/pocr/engine.py` | `OcrEngine`: pins the model cache, picks the device, builds the `PaddleOCR` pipeline, rasterises PDFs, runs inference, normalises results, sorts reading order, writes sidecars. Also exposes `env_info()` and the module-level helpers used by `pocr info`. |
+| `src/pocr/__main__.py` | `python -m pocr` entry point. |
+| `src/pocr/__init__.py` | Version only. |
+
+The split keeps the *contract* (cli) stable while the *engine* can change
+(e.g. swapping PaddleOCR for another backend) without touching argument parsing
+or serialisation.
+
+### Result normalisation
+
+PaddleOCR 3.x returns pipeline objects whose payload shape has changed across
+minor versions. `_payload()` accepts either a `.json` property/attribute or a
+`.to_dict()` method, unwraps `{"res": …}`, and the engine then reads only:
+
+- `rec_texts` (list of strings), `rec_scores` (parallel floats),
+- `rec_polys`, falling back to `dt_polys` (list of 4-point polygons).
+
+Missing scores become `0.0`, missing boxes become `[]`, blank lines are dropped,
+and `--min-confidence` filters after normalisation so the JSON is identical in
+shape whether the threshold is used or not. The output shape is frozen in
+[README's JSON schema](../README.md#json-schema-schema_version-1).
+
+### Reading order
+
+PaddleOCR does not guarantee reading order. `_order_reading_order()`:
+
+1. sorts lines by their topmost `y`,
+2. greedily groups lines into horizontal bands while they stay within
+   `max(4 px, 0.5 × median line height)` of the band's centre,
+3. sorts each band left→right by minimum `x`.
+
+This is correct for screenshots, forms, and single-column documents. It is
+**wrong for multi-column documents**: aligned columns share a band, so the
+output alternates between columns. The limitation and the planned `--layout`
+mode are specified in
+[docs/requirements/REQ-1.md](requirements/REQ-1.md); the per-line `box`
+coordinates are always preserved so consumers can re-sort themselves.
+
+### Device selection
+
+`_device_candidates()` implements the policy:
+
+| Request | Candidates, in order |
+|---|---|
+| `auto` (default) | `gpu:0` (if `paddle.device.cuda.device_count() > 0`), then `cpu` |
+| `gpu` / `gpu:0` | `gpu:0`, then `cpu` unless `--no-fallback` |
+| `cpu` | `cpu` |
+
+Construction failures are collected and reported together in an `OcrError`
+(exit 4). CPU construction always sets `enable_mkldnn=False` because Paddle
+3.x's oneDNN PIR path crashes on some CPUs with
+`ConvertPirAttribute2RuntimeAttribute not support`. Note that "auto falls back
+to CPU" is silent by design except for the `pocr: using …` line on stderr;
+`--no-fallback` makes a GPU problem fatal.
+
+### Model cache pinning
+
+`_pin_model_cache()` sets `PADDLE_PDX_CACHE_HOME=<project>/models/paddlex`
+*before* `paddleocr`/`paddlex` is imported (PaddleX reads it at import time).
+Root resolution:
+
+1. `POCR_HOME` (project root override),
+2. else the repository root inferred from `__file__`,
+3. models live under `POCR_MODELS_DIR` (override) or `<root>/models`.
+
+Keeping models beside the project makes offline deployment a directory copy and
+avoids surprises when `~/.paddlex` is shared with other Paddle tools. See
+[MODELS.md](MODELS.md).
+
+### Output and failure contract
+
+- stdout carries **only** results; all progress, PaddleX INFO lines, warnings,
+  and errors go to stderr.
+- `--json` prints one document; `--jsonl` prints one object per input with
+  `meta` on the first line; `text` and `markdown` are human-oriented.
+- Exit codes: 0 success, 2 usage, 3 bad input, 4 engine failure, 130 interrupt.
+  JSON mode additionally prints `{"ok": false, "error": …}` on failure.
+
+## Extension points
+
+- **New output format** — add a writer to `cli.py` and a choice to `--format`.
+  Do not change the JSON schema without bumping `SCHEMA_VERSION`.
+- **Layout-aware ordering** — implement the `--layout` mode from REQ-1 inside
+  `engine.py` (`auto`/`columns`/`none`), keeping today's behaviour as default.
+- **Alternative engine** — `cli.py` only needs `load()`, `run_file()`, `env_info()`,
+  `gpu_name()`, `cache_home`, `device`, `lang`, `ocr_version`,
+  `init_elapsed_s`. A second engine can be injected behind that seam.
+- **Server / MCP wrapper** — because the contract is process-level, an MCP
+  server or HTTP wrapper can call `pocr --json` or import `OcrEngine` without
+  changing either.
+- **New languages / OCR versions** — extend `LANGS`/`OCR_VERSIONS` in
+  `engine.py`; PaddleOCR downloads the matching models into the same cache.
+
+## Constraints
+
+- **Platform** — PaddlePaddle publishes GPU wheels for Linux (and a separate
+  Windows index). macOS is CPU-only; this project targets Linux/WSL2.
+- **CUDA is bundled** — `paddlepaddle-gpu` and the `nvidia-*` wheels carry the
+  CUDA 12.6 runtime and cuDNN 9.5; the host only needs a compatible driver
+  (WSL2 exposes it via `/usr/lib/wsl/lib/libcuda.so.1`).
+- **Pinned stack** — `paddlepaddle-gpu==3.3.1`, `paddleocr==3.8.0`,
+  Python 3.12. Newer PaddleOCR releases have different pipeline APIs; bumping
+  is a deliberate change with a smoke-test run.
+- **Sequential pages** — one process, one pipeline, pages processed in order;
+  there is no page-level parallelism.
+- **stderr is noisy by default** — PaddleX logs model creation/details at INFO;
+  `-q` silences them, `--json` consumers should pass it.
