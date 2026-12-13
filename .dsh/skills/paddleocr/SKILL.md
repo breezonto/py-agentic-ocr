@@ -28,6 +28,7 @@ pocr IMAGE [IMAGE...] [--json]            # run is the default subcommand
 pocr scan.png                             # plain text on stdout
 pocr scan.png --json                      # stable JSON (schema_version 1)
 pocr doc.pdf --out out/                   # one <name>.json per input
+pocr paper.pdf --layout auto              # column-major order for two columns
 pocr ./photos -r --format jsonl --quiet   # batch, one JSON object per line
 pocr info --json                          # versions, GPU, model cache
 pocr warmup                               # download models + GPU probe
@@ -35,7 +36,7 @@ pocr warmup                               # download models + GPU probe
 
 Key flags: `--lang ch|en|japan|korean|...` (default `ch`, which also reads
 English), `--device auto|gpu|cpu`, `--pdf-dpi 200`, `--min-confidence 0.6`,
-`--ocr-version PP-OCRv5`, `-q`.
+`--ocr-version PP-OCRv5`, `--layout none|auto|columns`, `-q`.
 
 Exit codes: `0` ok, `2` usage, `3` bad/missing input, `4` engine (model/CUDA)
 failure. On failure with `--json`, stdout still contains
@@ -76,10 +77,10 @@ prefer it for many files or when streaming.
   stderr silent.
 * If stderr says it fell back to CPU, pass `--no-fallback` to surface the
   error instead.
-* Line order is geometric: on two-column pages the columns interleave. Use
-  the per-line `box` coordinates to split columns. A `--layout` mode is
-  specified (not yet implemented) in
-  `/home/breezonto/workspace/ocr/docs/requirements/REQ-1.md`.
+* Line order is geometric by default: on two-column pages the columns
+  interleave. Pass `--layout auto` (or `columns`) for papers/reports; the
+  per-page `layout.mode` in JSON tells you whether a gutter was found. Detector
+  limits and the gutter algorithm: `docs/requirements/REQ-1.md`.
 * `--device cpu` works; MKLDNN is disabled automatically because Paddle 3.x's
   oneDNN path crashes on some CPUs.
 * Models are project-local (`models/paddlex`); do not delete that directory

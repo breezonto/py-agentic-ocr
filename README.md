@@ -23,6 +23,9 @@ fetched on demand — see [docs/MODELS.md](docs/MODELS.md).
 - **GPU first** — PaddlePaddle 3.3.1 (CUDA 12.6 wheel, cuDNN 9.5.1) runs on the
   local GPU; `--device auto` probes for a GPU and falls back to CPU only when
   needed (and says so).
+- **Layout-aware ordering (opt-in)** — `--layout auto|columns` detects a
+  vertical gutter and reads column-major, so two-column papers come out as
+  coherent text. The default (`none`) keeps the original geometric order.
 - **Stable JSON contract** — `schema_version: 1`, per-page dimensions, joined
   text, per-line text/score/box, and timings, so agents can reason about
   confidence and geometry instead of scraping text.
@@ -42,6 +45,7 @@ cd /home/breezonto/workspace/ocr
 pocr info --json                  # GPU, versions, model cache
 pocr samples/demo.png             # plain text
 pocr samples/demo.png --json      # stable JSON
+pocr samples/two-column.png --layout auto   # column-major reading order
 pocr document.pdf --out out/      # one <name>.json per input
 pocr ./photos -r --format jsonl   # batch, one JSON object per line
 ./scripts/smoke.sh                # contract self-test
@@ -81,6 +85,7 @@ pocr version
 | `--device` | `auto` | `auto`, `gpu`, `gpu:0`, `cpu` |
 | `--no-fallback` | off | fail instead of degrading to CPU |
 | `--pdf-dpi` | `200` | PDF rasterisation DPI |
+| `--layout` | `none` | `none` = geometric bands (unchanged), `auto` = detect a vertical gutter with conservative fallback, `columns` = same detector with looser thresholds |
 | `--min-confidence` | none | drop lines below this score |
 | `--format` | `text` | `text`, `json`, `jsonl`, `markdown` |
 | `--json` | — | shorthand for `--format json` |
@@ -116,6 +121,7 @@ With `--json`, failures also print `{"ok": false, "error": {…}}` to stdout.
     "gpu_name": "NVIDIA GeForce RTX 3060 Laptop GPU",
     "lang": "ch",
     "ocr_version": null,
+    "layout": "none",
     "model_cache": "/home/breezonto/workspace/ocr/models/paddlex",
     "init_elapsed_s": 3.3
   },
@@ -129,6 +135,7 @@ With `--json`, failures also print `{"ok": false, "error": {…}}` to stdout.
           "width": 900,
           "height": 400,
           "text": "py-agentic-ocr\nAgent-friendly OCR for screenshots, scans, and PDFs.",
+          "layout": {"mode": "none", "gutters": []},
           "lines": [
             {"text": "py-agentic-ocr", "score": 1.0,
              "box": [[53.0, 63.0], [337.0, 60.0], [338.0, 97.0], [53.0, 99.0]]}
@@ -156,6 +163,7 @@ On this machine: RTX 3060 Laptop (6 GB VRAM), WSL2, PP-OCRv6 medium det+rec.
 | `samples/demo.png` (900×400, 6 lines) | 0.86 s inference |
 | 2336×1400 UI screenshot, 51 lines | ~0.4 s inference |
 | 22-page two-column paper PDF @ 200 DPI | ~64 s total (~2.9 s/page), 2,660 lines |
+| Gutter detection (`--layout auto`) | < 1 ms per page, no extra model |
 | GPU utilisation during inference (sampled) | ~51 %, ~2.1 GB VRAM |
 | Disk | `.venv` 6.7 GB (bundled CUDA), models 133 MB |
 
@@ -193,7 +201,7 @@ device.
 ## Test
 
 ```bash
-./scripts/smoke.sh        # version, GPU, OCR, exit 3, markdown — ~5 s
+./scripts/smoke.sh        # version, GPU, OCR, exit codes, layout modes — ~8 s
 ```
 
 There is no pytest suite yet; every contract check lives in `scripts/smoke.sh`
@@ -202,10 +210,13 @@ so it can run in a fresh environment. See
 
 ## Caveats
 
-- **Reading order is geometric.** On two-column documents the columns
-  interleave, e.g. `samples/two-column.png` prints left/right/left/right. Every
-  line keeps its `box`, so consumers can split columns themselves; a `--layout`
-  mode is specified in
+- **Reading order defaults to geometric.** Two-column documents still interleave
+  unless you pass `--layout auto` (or `columns`); e.g. `samples/two-column.png`
+  prints left/right/left/right by default and two coherent columns with
+  `--layout auto`. Mixed layouts (title pages with author grids, tables,
+  sidebars) can defeat the geometry-only detector and fall back to `none`;
+  three-plus column layouts are not split. Every page reports the effective
+  `layout` metadata, and every line keeps its `box`. See
   [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md).
 - **CPU mode** works (`--device cpu`) but disables MKLDNN: the Paddle 3.x
   oneDNN PIR path crashes on some CPUs
@@ -222,4 +233,4 @@ so it can run in a fresh environment. See
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | process/data flow, module boundaries, ordering, device selection, extension points |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | file layout, debug loop, tests, coding rules, verification facts |
 | [docs/MODELS.md](docs/MODELS.md) | model sources, checksums, offline and multi-device deployment |
-| [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md) | multi-column reading order: limitation and future `--layout` mode |
+| [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md) | multi-column reading order: `--layout` design, thresholds, limitations |

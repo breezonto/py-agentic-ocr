@@ -26,6 +26,7 @@ from typing import Any
 from . import __version__
 from .engine import (
     IMAGE_SUFFIXES,
+    LAYOUT_MODES,
     LANGS,
     OCR_VERSIONS,
     FileResult,
@@ -111,6 +112,7 @@ def _engine(args: argparse.Namespace) -> OcrEngine:
         allow_cpu_fallback=not args.no_fallback,
         drop_below=getattr(args, "min_confidence", None),
         quiet=getattr(args, "quiet", False),
+        layout=getattr(args, "layout", "none"),
     )
     engine.load()
     return engine
@@ -157,6 +159,7 @@ def _emit_json(results: list[FileResult], engine: OcrEngine, elapsed: float) -> 
             "gpu_name": engine.gpu_name(),
             "lang": engine.lang,
             "ocr_version": engine.ocr_version,
+            "layout": engine.layout,
             "model_cache": str(engine.cache_home),
             "init_elapsed_s": round(engine.init_elapsed_s, 3),
         },
@@ -327,6 +330,9 @@ def build_parser() -> argparse.ArgumentParser:
                             help="fail instead of silently degrading to CPU")
         target.add_argument("--pdf-dpi", type=float, default=200.0,
                             help="PDF rasterisation DPI (default: 200)")
+        target.add_argument("--layout", default="none", choices=list(LAYOUT_MODES),
+                            help="reading order: none = geometric bands (default), "
+                                 "columns = detect vertical gutters, auto = columns with fallback")
         target.add_argument("--min-confidence", type=float, default=None,
                             help="drop recognised lines below this score")
         target.add_argument("--format", default="text", choices=["text", "json", "jsonl", "markdown"],

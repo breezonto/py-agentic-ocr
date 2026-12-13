@@ -10,6 +10,7 @@ Any task that needs text from an image, screenshot, scan, or PDF should call
 
 ```bash
 pocr FILE_OR_DIR... [--json|--format jsonl] [--out DIR] [--min-confidence X]
+pocr paper.pdf --layout auto     # column-major order for two-column pages
 pocr info --json        # GPU, versions, model cache
 pocr warmup             # fetch models + GPU probe
 ```
@@ -17,9 +18,10 @@ pocr warmup             # fetch models + GPU probe
 - Parse stdout only: `--json` is one document, `jsonl` is one object per file
   (`meta` on the first). Diagnostics go to stderr; add `-q` in pipelines.
 - Exit codes: `0` ok, `2` usage, `3` bad/missing input, `4` engine failure.
-- Lines are sorted geometrically: two-column pages interleave. Use per-line
-  `box` to split columns, or wait for `--layout` (REQ-1). Do not treat the
-  joined `.text` of a multi-column page as coherent prose.
+- Lines are sorted geometrically by default, so two-column pages interleave.
+  Pass `--layout auto` (or `columns`) for papers/reports; the page's `layout`
+  metadata says whether a split was applied. Mixed layouts (title pages,
+  3+ columns) fall back to `none` — then use per-line `box` to split columns.
 - Contract: [README.md](README.md); model sources:
   [docs/MODELS.md](docs/MODELS.md); design:
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

@@ -88,19 +88,48 @@ shape whether the threshold is used or not. The output shape is frozen in
 
 ### Reading order
 
-PaddleOCR does not guarantee reading order. `_order_reading_order()`:
+PaddleOCR does not guarantee reading order. Two strategies exist; `--layout`
+chooses between them per run.
+
+**`none` (default) — geometric bands.** `_order_reading_order()`:
 
 1. sorts lines by their topmost `y`,
 2. greedily groups lines into horizontal bands while they stay within
    `max(4 px, 0.5 × median line height)` of the band's centre,
 3. sorts each band left→right by minimum `x`.
 
-This is correct for screenshots, forms, and single-column documents. It is
-**wrong for multi-column documents**: aligned columns share a band, so the
-output alternates between columns. The limitation and the planned `--layout`
-mode are specified in
-[docs/requirements/REQ-1.md](requirements/REQ-1.md); the per-line `box`
-coordinates are always preserved so consumers can re-sort themselves.
+Correct for screenshots, forms, tables, and single-column documents. It
+interleaves columns when they are aligned, which is why the opt-in mode exists.
+
+**`auto` / `columns` — gutter detection.** `order_lines()` calls
+`_order_columns(lines, width, depth=1, strict=… )`:
+
+1. Ignore full-width lines ("spanners": titles, tables, figures) when probing,
+   using the remaining *narrow* lines.
+2. Sweep the x axis over the narrow lines' `[x0, x1]` intervals to find
+   low-coverage valleys (≤ 5 % of lines deep). Zero coverage is not required:
+   a page number or rule can sit in the gutter.
+3. Validate each valley centre: it must lie in the central 20–80 % of the
+   content width, have enough lines fully on each side (10 % strict / 6 %
+   loose), few crossing lines (8 % / 15 %), an effective gap of at least
+   `max(24 px, 2 % width)` (strict) or `max(16 px, 1.5 %)` (loose), and the two
+   blocks must overlap vertically by ≥ 50 % (strict) or ≥ 35 % (loose) of the
+   shorter block.
+4. Widest valid gutter wins. Lines are split into left/right blocks plus
+   spanners; spanners are re-inserted at the nearest vertical boundary; each
+   block is band-ordered recursively (`depth=1` means no nested split).
+
+`auto` uses the strict thresholds and reports `mode: "none"` when it bails out;
+`columns` uses the loose thresholds and *still* reports `none` if no gutter is
+found — it never invents a split. The effective decision is recorded per page as
+`"layout": {"mode": "columns"|"none", "gutters": [x, …]}`; the per-line `box`
+coordinates are always preserved.
+
+The detector is geometry-only and cheap (< 1 ms/page). It is defeated by mixed
+layouts (title pages with three-column author grids, tables spanning the
+gutter) and does not split three-plus column pages; those cases fall back to
+geometric order. See [docs/requirements/REQ-1.md](requirements/REQ-1.md) for the
+motivating example and open future work.
 
 ### Device selection
 
@@ -146,8 +175,9 @@ avoids surprises when `~/.paddlex` is shared with other Paddle tools. See
 
 - **New output format** — add a writer to `cli.py` and a choice to `--format`.
   Do not change the JSON schema without bumping `SCHEMA_VERSION`.
-- **Layout-aware ordering** — implement the `--layout` mode from REQ-1 inside
-  `engine.py` (`auto`/`columns`/`none`), keeping today's behaviour as default.
+- **Layout-aware ordering** — `--layout` lives in `engine.py`
+  (`_detect_gutter`/`_order_columns`). Extend it for nested/3+ columns and
+  mixed layouts (REQ-1 future work) without changing the default `none`.
 - **Alternative engine** — `cli.py` only needs `load()`, `run_file()`, `env_info()`,
   `gpu_name()`, `cache_home`, `device`, `lang`, `ocr_version`,
   `init_elapsed_s`. A second engine can be injected behind that seam.

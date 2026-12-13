@@ -70,6 +70,19 @@ edits take effect immediately; only `pyproject.toml` changes require
    PY
    ```
 
+   To iterate on ordering without re-running OCR, keep the lines and call
+   `order_lines()` directly:
+
+   ```bash
+   uv run python - <<'PY'
+   from pathlib import Path
+   from pocr.engine import OcrEngine, order_lines
+   page = OcrEngine().load().run_file(Path("samples/two-column.png")).pages[0]
+   for mode in ("none", "auto", "columns"):
+       print(mode, order_lines(page.lines, mode, page.width)[1])
+   PY
+   ```
+
 There is no watch mode, server, or hot reload: each `pocr` run is a fresh
 process by design.
 
@@ -81,7 +94,10 @@ process by design.
 2. `pocr info --json` reports a ready device (GPU when present);
 3. `samples/tiny.png` OCRs to `OCR TEST 123` in the JSON schema;
 4. a missing file exits **3** and emits `{"ok": false}`;
-5. markdown output contains the text.
+5. markdown output contains the text;
+6. the default two-column output still interleaves (no silent default change);
+7. `--layout auto` splits `samples/two-column.png` and leaves `samples/demo.png`
+   byte-identical to the default.
 
 Add a check there when you add a flag or a schema field; keep it hermetic
 (cached models, no network, no GPU assumptions beyond a visible device). For
@@ -94,14 +110,31 @@ two-column assertion once REQ-1 lands.
    cache path.
 2. `pocr samples/demo.png` prints the six lines; stderr shows the device line.
 3. `pocr samples/demo.png --json | jq .ok` is `true`; `jq .totals.lines` is 6.
-4. `pocr samples/two-column.png` prints the columns **interleaved** — this is
-   expected until REQ-1 ships; verify the `box` x-ranges distinguish columns.
+4. `pocr samples/two-column.png` prints the columns interleaved (default), while
+   `--layout auto` reads the left column before the right and reports
+   `"layout": {"mode": "columns", "gutters": [...]}` in `--json`.
 5. `pocr document.pdf --out /tmp/out` writes one `<name>.json` per input and a
    combined stdout document.
 6. `pocr ./samples -r --format jsonl` emits one line per image, `meta` only on
    the first.
 7. `pocr missing.png` exits 3; `pocr --bogus` exits 2.
 8. `nvidia-smi` shows VRAM allocated while a large PDF is processing.
+
+### Layout regression checks
+
+The gutter detector is heuristic, so treat these as golden cases before changing
+`_detect_gutter()`/`_order_columns()`:
+
+| Input | Expected |
+|---|---|
+| `samples/two-column.png` | `auto` → `columns`, left column complete before right |
+| `samples/demo.png` | `auto` → `none`, output identical to default |
+| `samples/tiny.png` | too few lines → `none` |
+| Body pages of a two-column paper PDF | `columns` with one gutter (~50 % width) |
+| Title pages with author grids / tables in a column | `none` (fallback is acceptable) |
+
+If a change makes a two-column page split twice or scrambles a table row,
+prefer reverting to the band order: the detector is conservative on purpose.
 
 ## Changing the JSON contract
 

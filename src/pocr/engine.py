@@ -11,6 +11,7 @@ The JSON schema produced here is the contract the CLI documents; keep it stable.
 
 from __future__ import annotations
 
+import bisect
 import os
 import tempfile
 import time
@@ -41,6 +42,7 @@ LANGS = (
     "arabic", "cyrillic", "devanagari",
 )
 OCR_VERSIONS = ("PP-OCRv6", "PP-OCRv5", "PP-OCRv4", "PP-OCRv3")
+LAYOUT_MODES = ("none", "auto", "columns")
 
 
 def project_root() -> Path:
@@ -72,6 +74,7 @@ class PageResult:
     width: int
     height: int
     lines: list[dict[str, Any]] = field(default_factory=list)
+    layout: dict[str, Any] = field(default_factory=lambda: {"mode": "none", "gutters": []})
     elapsed_s: float = 0.0
 
     @property
@@ -85,6 +88,7 @@ class PageResult:
             "height": self.height,
             "text": self.text,
             "lines": self.lines,
+            "layout": self.layout,
             "elapsed_s": round(self.elapsed_s, 3),
         }
 
@@ -210,6 +214,184 @@ def _order_reading_order(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return ordered
 
 
+def _line_span(line: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    """Return (x0, y0, x1, y1) for a line, or None when it has no usable box."""
+    box = line.get("box") or []
+    if len(box) < 2:
+        return None
+    xs = [float(point[0]) for point in box]
+    ys = [float(point[1]) for point in box]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _y_center(line: dict[str, Any]) -> float:
+    span = _line_span(line)
+    if span is None:
+        return 0.0
+    return (span[1] + span[3]) / 2.0
+
+
+def _detect_gutter(
+    lines: list[dict[str, Any]],
+    page_width: float,
+    strict: bool = True,
+) -> float | None:
+    """Find the x position of a vertical gutter splitting the page into columns.
+
+    Geometry only. Full-width lines (titles, figures, tables) are excluded from
+    the coverage sweep, so they do not hide a real gutter; they are reinserted at
+    their vertical position by `_order_columns`. Returns None when no reliable
+    gutter exists, so the caller can fall back to plain top-to-bottom order.
+    """
+    spans = [span for span in (_line_span(line) for line in lines) if span is not None]
+    if len(spans) < 8:
+        return None
+
+    content_x0 = min(span[0] for span in spans)
+    content_x1 = max(span[2] for span in spans)
+    content_width = content_x1 - content_x0
+    if content_width <= 0:
+        return None
+
+    # Lines that could belong to a column; full-width lines are spanners.
+    narrow = [span for span in spans if (span[2] - span[0]) < 0.75 * content_width]
+    if len(narrow) < 6:
+        return None
+
+    # Sweep the x axis over narrow lines to find low-coverage valleys. A page
+    # number or rule sitting in the gutter is a few lines deep, so requiring
+    # zero coverage would hide real gutters; the valley is validated below.
+    events: list[tuple[float, int]] = []
+    for span in narrow:
+        events.append((span[0], 1))
+        events.append((span[2], -1))
+    events.sort()
+    limit = max(1, int(0.05 * len(narrow)))
+    valleys: list[tuple[float, float]] = []
+    coverage = 0
+    previous: float | None = None
+    for position, delta in events:
+        if previous is not None and position > previous and coverage <= limit:
+            if valleys and abs(valleys[-1][1] - previous) < 1e-6:
+                valleys[-1] = (valleys[-1][0], position)
+            else:
+                valleys.append((previous, position))
+        coverage += delta
+        previous = position
+
+    # `auto` uses conservative thresholds; `columns` accepts weaker evidence on
+    # pages where the conservative detector bails out.
+    min_gap = max(24.0, 0.02 * page_width) if strict else max(16.0, 0.015 * page_width)
+    min_side = max(3, int((0.10 if strict else 0.06) * len(spans)))
+    max_crossing = max(2, int((0.08 if strict else 0.15) * len(spans)))
+    candidates: list[tuple[float, float]] = []
+    for left_edge, right_edge in valleys:
+        if right_edge - left_edge < 1:
+            continue
+        center = (left_edge + right_edge) / 2.0
+        if not (content_x0 + 0.20 * content_width <= center <= content_x0 + 0.80 * content_width):
+            continue
+        left = [span for span in narrow if span[2] <= center]
+        right = [span for span in narrow if span[0] >= center]
+        crossing = len(narrow) - len(left) - len(right)
+        if crossing > max_crossing:
+            continue
+        if len(left) < min_side or len(right) < min_side:
+            continue
+        # Effective gutter: distance between the facing edges of the two blocks,
+        # ignoring the few sparse lines sitting inside the valley.
+        width = min(span[0] for span in right) - max(span[2] for span in left)
+        if width < min_gap:
+            continue
+        left_top = min(span[1] for span in left)
+        left_bottom = max(span[3] for span in left)
+        right_top = min(span[1] for span in right)
+        right_bottom = max(span[3] for span in right)
+        overlap = min(left_bottom, right_bottom) - max(left_top, right_top)
+        if overlap <= 0:
+            continue
+        smaller = min(left_bottom - left_top, right_bottom - right_top)
+        if overlap < (0.5 if strict else 0.35) * smaller:
+            continue
+        candidates.append((width, center))
+
+    if not candidates:
+        return None
+    # Widest gutter wins; center is the tiebreaker via tuple comparison.
+    return max(candidates, key=lambda item: item[0])[1]
+
+
+def _order_columns(
+    lines: list[dict[str, Any]],
+    page_width: float,
+    depth: int,
+    strict: bool = True,
+) -> tuple[list[dict[str, Any]], list[float]]:
+    """Order lines column-major, recursing up to `depth` levels (3+ columns).
+
+    Lines crossing the gutter are emitted at the segment boundary closest to
+    their vertical position, so headers, captions, and figures keep their place.
+    """
+    fallback = _order_reading_order(lines)
+    if depth <= 0 or len(lines) < 8:
+        return fallback, []
+    gutter = _detect_gutter(lines, page_width, strict=strict)
+    if gutter is None:
+        return fallback, []
+
+    spanners: list[dict[str, Any]] = []
+    flow: list[dict[str, Any]] = []
+    for line in lines:
+        span = _line_span(line)
+        if span is not None and span[0] < gutter < span[2]:
+            spanners.append(line)
+        else:
+            flow.append(line)
+
+    spanners.sort(key=_y_center)
+    boundaries = [_y_center(line) for line in spanners]
+    segments: list[list[dict[str, Any]]] = [[] for _ in range(len(spanners) + 1)]
+    for line in flow:
+        segments[bisect.bisect_left(boundaries, _y_center(line))].append(line)
+
+    ordered: list[dict[str, Any]] = []
+    gutters: list[float] = []
+    for index, segment in enumerate(segments):
+        left = [line for line in segment if (_line_span(line) or (0, 0, gutter, 0))[2] <= gutter]
+        right = [line for line in segment if (_line_span(line) or (gutter, 0, gutter, 0))[0] >= gutter]
+        left_ordered, left_gutters = _order_columns(left, page_width, depth - 1, strict=strict)
+        right_ordered, right_gutters = _order_columns(right, page_width, depth - 1, strict=strict)
+        ordered.extend(left_ordered)
+        ordered.extend(right_ordered)
+        gutters.extend(left_gutters)
+        gutters.extend(right_gutters)
+        if index < len(spanners):
+            ordered.append(spanners[index])
+    return ordered, [gutter, *gutters]
+
+
+def order_lines(
+    lines: list[dict[str, Any]],
+    layout: str = "none",
+    page_width: float | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Order lines according to `layout`; return (lines, layout metadata)."""
+    if not lines or layout == "none":
+        return _order_reading_order(lines), {"mode": "none", "gutters": []}
+    width = page_width or max(
+        (span[2] for span in (_line_span(line) for line in lines) if span is not None),
+        default=1.0,
+    )
+    # A single split: two-column papers and reports. Recursing into the sides
+    # also splits tables into their numeric cell columns, which reads worse than
+    # the band order, so 3+ column layouts remain future work (REQ-1).
+    ordered, gutters = _order_columns(lines, width, depth=1, strict=layout == "auto")
+    if not gutters:
+        return ordered, {"mode": "none", "gutters": []}
+    unique = sorted({round(gutter, 1) for gutter in gutters})
+    return ordered, {"mode": "columns", "gutters": unique}
+
+
 class OcrEngine:
     """Single PaddleOCR pipeline reused across files and pages."""
 
@@ -225,12 +407,16 @@ class OcrEngine:
         score_thresh: float | None = None,
         drop_below: float | None = None,
         quiet: bool = False,
+        layout: str = "none",
     ) -> None:
+        if layout not in LAYOUT_MODES:
+            raise ValueError(f"invalid layout mode: {layout!r}")
         self.lang = lang
         self.ocr_version = ocr_version
         self.allow_cpu_fallback = allow_cpu_fallback
         self.drop_below = drop_below
         self.quiet = quiet
+        self.layout = layout
         self.cache_home = _pin_model_cache()
 
         self.requested_device = device or "auto"
@@ -364,11 +550,13 @@ class OcrEngine:
                 box = _xy(polys[i]) if i < len(polys) else []
                 lines.append({"text": text, "score": round(score, 4), "box": box})
 
+        ordered, layout_meta = order_lines(lines, self.layout, page_width=width)
         page = PageResult(
             index=index,
             width=width,
             height=height,
-            lines=_order_reading_order(lines),
+            lines=ordered,
+            layout=layout_meta,
             elapsed_s=time.perf_counter() - start,
         )
         return page
