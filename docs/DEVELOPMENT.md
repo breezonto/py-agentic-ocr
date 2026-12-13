@@ -16,6 +16,7 @@
 | `src/pocr/cli.py` | CLI: subcommands, input expansion, serialisers, exit-code mapping. |
 | `src/pocr/engine.py` | `OcrEngine`: model cache, device policy, PDF rendering, normalisation, reading order. |
 | `src/pocr/album.py` | Artbook pipeline: embedded-JPEG extraction, text-block clustering, `cards.json`, `album.md`, index. |
+| `src/pocr/pictures.py` | Tier 2 sub-picture proposals: PP-DocLayout wrapper, region filtering, caption assignment. |
 | `src/pocr/__main__.py` | `python -m pocr` entry. |
 | `src/pocr/__init__.py` | `__version__`. |
 | `scripts/smoke.sh` | Contract test; the only test suite today. |
@@ -106,6 +107,8 @@ process by design.
 `scripts/test-album.sh` additionally validates the generated `cards.json`
 against `schema/card-model.schema.json`; it pulls `jsonschema` on demand with
 `uv run --with jsonschema`, so the project lockfile stays runtime-only.
+It also unit-tests the pure picture filter/association functions
+(`filter_regions`, `assign_text_blocks`) without loading the layout model.
 
 Add a check there when you add a flag or a schema field; keep it hermetic
 (cached models, no network, no GPU assumptions beyond a visible device). For
@@ -130,6 +133,9 @@ two-column assertion once REQ-1 lands.
 9. `pocr album <artbook.pdf> --out /tmp/album --limit 4` writes
    `<out>/<slug>/{album.md,cards.json,images/}` and `index.md`, with one card
    per page and the page image copied from the PDF.
+10. `pocr album <page>.pdf --pictures layout --out /tmp/pics` extracts
+    sub-pictures: `cards.json` has `pictures[]` with crops, scores, anchors, and
+    `text_block_ids`; `album.md` lists each crop with its captions.
 
 ### Layout regression checks
 

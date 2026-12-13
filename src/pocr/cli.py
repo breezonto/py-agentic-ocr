@@ -39,6 +39,7 @@ from .engine import (
     project_root,
     write_outputs,
 )
+from .pictures import LayoutPictureDetector
 
 SCHEMA_VERSION = 1
 COMMANDS = {"run", "album", "info", "warmup", "version"}
@@ -292,6 +293,16 @@ def cmd_album(args: argparse.Namespace) -> int:
             det_limit_side_len=args.det_limit_side_len,
         ).load()
 
+        detector = None
+        if args.pictures != "none":
+            if not args.quiet:
+                _eprint(f"pocr album: initialising picture detector ({args.picture_model}) ...")
+            detector = LayoutPictureDetector(
+                model_name=args.picture_model,
+                device=engine.device,
+                quiet=args.quiet,
+            )
+
         summaries = []
         used: set[str] = set()
         for source in sources:
@@ -311,6 +322,10 @@ def cmd_album(args: argparse.Namespace) -> int:
                 dpi=args.dpi,
                 limit=args.limit,
                 min_confidence=args.min_confidence,
+                detector=detector,
+                picture_min_area=args.picture_min_area,
+                picture_max_area=args.picture_max_area,
+                picture_min_score=args.picture_min_score,
                 log=(lambda message: _eprint(f"pocr:{message}")) if not args.quiet else None,
             )
             summaries.append(summary)
@@ -327,6 +342,7 @@ def cmd_album(args: argparse.Namespace) -> int:
             "pages": sum(item["pages"] for item in summaries),
             "cards": sum(item["cards"] for item in summaries),
             "with_text": sum(item["with_text"] for item in summaries),
+            "pictures": sum(item["pictures"] for item in summaries),
             "elapsed_s": round(elapsed, 1),
         }
         if args.json:
@@ -349,13 +365,15 @@ def cmd_album(args: argparse.Namespace) -> int:
             print(
                 f"album: {totals['albums']} book(s), {totals['pages']} pages, "
                 f"{totals['cards']} cards ({totals['with_text']} with text) "
+                f"{totals['pictures']} pictures "
                 f"-> {out_root} [{elapsed:.1f}s]"
             )
             for summary in summaries:
                 print(
                     f"  {summary['dir']}: {summary['pages']} pages, "
                     f"{summary['with_text']} with text, "
-                    f"{summary['text_pages']} text pages"
+                    f"{summary['text_pages']} text pages, "
+                    f"{summary['pictures']} pictures"
                 )
         return 0
     except OcrError as exc:
@@ -476,6 +494,17 @@ def build_parser() -> argparse.ArgumentParser:
                        help="only process the first N pages (testing)")
     album.add_argument("--min-confidence", type=float, default=0.5,
                        help="drop OCR lines below this score (default: 0.5)")
+    album.add_argument("--pictures", default="none", choices=["none", "layout"],
+                       help="extract sub-pictures per page: none (default) or layout "
+                            "(PaddleOCR PP-DocLayout regions)")
+    album.add_argument("--picture-model", default="PP-DocLayout_plus-L",
+                       help="layout model used by --pictures layout")
+    album.add_argument("--picture-min-score", type=float, default=0.3,
+                       help="minimum layout-detection score (default: 0.3)")
+    album.add_argument("--picture-min-area", type=float, default=0.02,
+                       help="drop picture boxes smaller than this page fraction (default: 0.02)")
+    album.add_argument("--picture-max-area", type=float, default=0.60,
+                       help="drop picture boxes larger than this page fraction (default: 0.60)")
     album.add_argument("--det-limit-side-len", type=int, default=1280,
                        help="text detector long-side limit (default: 1280, native scan size)")
     album.add_argument("--device", default="auto", choices=["auto", "gpu", "gpu:0", "cpu"])

@@ -192,6 +192,11 @@ How it works:
 - **Cards** — stable ids (`p0001`), page order, neighbour links, `bbox_pt`,
   per-block `bbox_px`/`anchor`/`zone`, and a `classification` of `artwork`,
   `captioned`, or `text`.
+- **Sub-pictures (opt-in)** — `--pictures layout` runs PaddleOCR's PP-DocLayout
+  detector on each page, filters its proposals, saves cropped
+  `images/<page>-NN.jpg` files, and attaches nearby text blocks to each crop via
+  `pictures[]` (`text_block_ids`). Off by default; it is a document layout model,
+  so dense collages can be merged or missed.
 
 Abridged `cards.json`:
 
@@ -225,7 +230,17 @@ integration is not implemented.
 
 Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
 (render fallback), `--min-confidence 0.5`, `--det-limit-side-len 1280`,
+`--pictures none|layout`, `--picture-model PP-DocLayout_plus-L`,
+`--picture-min-score 0.3`, `--picture-min-area 0.02`, `--picture-max-area 0.60`,
 `--device`, `--no-fallback`, `--json`, `-q`.
+
+`--pictures layout` extracts shapes like:
+
+```json
+{"id": "p0130-02", "label": "image", "score": 0.54,
+ "bbox_px": [85, 558, 420, 1027], "anchor": [0.197, 0.5],
+ "image": "images/0130-02.jpg", "text": "第51回 …", "text_block_ids": ["b03"]}
+```
 
 ## Performance (measured)
 
@@ -299,10 +314,11 @@ so it can run in a fresh environment. See
   (`ConvertPirAttribute2RuntimeAttribute not support`).
 - **No page parallelism.** Pages are processed sequentially in one process;
   lower `--pdf-dpi` for throughput.
-- **Album cards are page-level.** A collage page (e.g. a grid of cover
-  reproductions) becomes one card; splitting it into individual picture cards
-  needs picture segmentation (REQ-2 future work). Text printed inside artwork is
-  both visible in the image and repeated as OCR text in the markdown.
+- **Album cards are page-level by default.** `--pictures layout` adds cropped
+  sub-pictures, but the detector is document-oriented: on dense collages it can
+  merge or miss panels (a 7-panel test page yielded 5 full + 1 partial crops).
+  Picture segmentation models are the Tier 3 experiment; text printed inside
+  artwork remains visible in the image and repeated as OCR text.
 - The upstream `paddleocr` binary also exists in `.venv/bin/paddleocr`
   (`doc2md` for Office documents, `api` for the cloud service).
 
@@ -316,3 +332,4 @@ so it can run in a fresh environment. See
 | [docs/CARD_MODEL.md](docs/CARD_MODEL.md) | card model tutorial + field reference, coordinates, invariants, JSON Schema |
 | [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md) | multi-column reading order: `--layout` design, thresholds, limitations |
 | [docs/requirements/REQ-2.md](docs/requirements/REQ-2.md) | artbook card model, album mode, PureRef integration plan |
+| [docs/requirements/REQ-3.md](docs/requirements/REQ-3.md) | sub-picture extraction (Tier 2 layout detector): filters, association, limits |

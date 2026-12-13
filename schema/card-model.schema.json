@@ -129,6 +129,11 @@
       "type": "object",
       "required": ["zone", "bbox_px", "anchor", "text", "lines"],
       "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^b[0-9]{2,}$",
+          "description": "Block id within the page (b01, b02, ...), referenced by pictures[].text_block_ids."
+        },
         "zone": {
           "enum": ["top", "bottom", "left", "right", "center"],
           "description": "Coarse location of the block on the page."
@@ -156,6 +161,42 @@
         }
       }
     },
+    "picture": {
+      "type": "object",
+      "description": "A cropped sub-picture detected on the page (album --pictures layout).",
+      "required": ["id", "label", "score", "bbox_px", "anchor", "image", "text", "text_block_ids"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^p[0-9]{4,}-[0-9]{2,}$",
+          "description": "Picture id: parent card id + two-digit ordinal (p0130-01)."
+        },
+        "label": { "type": "string", "description": "Detector label (image/figure)." },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "bbox_px": {
+          "allOf": [{ "$ref": "#/$defs/box4" }],
+          "description": "Crop rectangle in page-image pixels."
+        },
+        "anchor": {
+          "description": "Normalised picture centre [x/width, y/height].",
+          "type": "array",
+          "prefixItems": [
+            { "type": "number", "minimum": 0, "maximum": 1 },
+            { "type": "number", "minimum": 0, "maximum": 1 }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "image": { "type": "string", "description": "Cropped image path, relative to the album directory." },
+        "text": { "type": "string", "description": "Captions/blocks assigned to this picture, joined by blank lines." },
+        "text_block_ids": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^b[0-9]{2,}$" },
+          "description": "Ids of the text blocks associated with this picture."
+        }
+      }
+    },
     "card": {
       "type": "object",
       "required": ["id", "page", "classification", "image", "bbox_pt", "text", "text_blocks", "stats", "neighbors"],
@@ -178,6 +219,11 @@
         "text": {
           "type": "string",
           "description": "All block texts joined with a blank line; empty when no text was detected."
+        },
+        "pictures": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/picture" },
+          "description": "Optional cropped sub-pictures (album --pictures layout). Absent in page-level-only output."
         },
         "text_blocks": {
           "type": "array",

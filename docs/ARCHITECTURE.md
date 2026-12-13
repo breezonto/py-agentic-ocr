@@ -66,6 +66,7 @@ argv ──▶ expand_inputs()                       files, directories, recursi
 | `src/pocr/cli.py` | Argument parsing (`run`/`info`/`warmup`/`version`), input expansion, progress on stderr, and all output serialisation (text/markdown/json/jsonl). Knows nothing about Paddle beyond the `OcrEngine` interface. |
 | `src/pocr/engine.py` | `OcrEngine`: pins the model cache, picks the device, builds the `PaddleOCR` pipeline, rasterises PDFs, runs inference, normalises results, sorts reading order, writes sidecars. Also exposes `env_info()` and the module-level helpers used by `pocr info`. |
 | `src/pocr/album.py` | Artbook pipeline: page-image extraction, OCR text-block clustering, card model (`cards.json`), markdown (`album.md`), and the album index. |
+| `src/pocr/pictures.py` | Tier 2 sub-picture proposals: PP-DocLayout wrapper, box filtering, and text-block assignment. |
 | `src/pocr/__main__.py` | `python -m pocr` entry point. |
 | `src/pocr/__init__.py` | Version only. |
 
@@ -200,6 +201,12 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
 - **Picture unit** — one page = one embedded image in both AKIRA volumes, so a
   page is the card. If a page is not a single full-page JPEG (multi-image or
   vector), it is rendered at `--dpi` and the whole page becomes the card.
+- **Sub-pictures (Tier 2, `--pictures layout`)** — PP-DocLayout_plus-L proposes
+  `image`/`figure` boxes; `filter_regions()` drops low-score, tiny, page-spanning
+  (> 60 %) and duplicate proposals; crops are saved; `assign_text_blocks()`
+  attaches captions by containment or nearest-edge distance. This is a
+  document layout model, not instance segmentation: dense collages can be
+  merged or missed. See [REQ-3](requirements/REQ-3.md).
 - **Text blocks** — OCR lines are merged by proximity: stacked lines when the
   vertical gap ≤ 1.5 × median line height and they overlap horizontally;
   side-by-side lines when the horizontal gap meets the same threshold with
@@ -215,9 +222,9 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
 - **Cost** — ~0.4–0.6 s/page on the RTX 3060 (japan model, native 300 dpi);
   embedded JPEGs make image output a copy, not a rasterisation.
 
-See [CARD_MODEL.md](CARD_MODEL.md) for the schema reference and
-[REQ-2](requirements/REQ-2.md) for the requirement and future work (collage
-splitting, PureRef integration).
+See [CARD_MODEL.md](CARD_MODEL.md) for the schema reference,
+[REQ-2](requirements/REQ-2.md) for the requirement and future work, and
+[REQ-3](requirements/REQ-3.md) for sub-picture extraction.
 
 ## Extension points
 
@@ -234,6 +241,9 @@ splitting, PureRef integration).
   changing either.
 - **New languages / OCR versions** — extend `LANGS`/`OCR_VERSIONS` in
   `engine.py`; PaddleOCR downloads the matching models into the same cache.
+- **New picture detector** — implement a `detect(path) -> list[PictureRegion]`
+  class like `LayoutPictureDetector` and pass it to `process_album()`; the
+  filtering/association/crop pipeline is shared.
 
 ## Constraints
 

@@ -12,6 +12,7 @@ Any task that needs text from an image, screenshot, scan, or PDF should call
 pocr FILE_OR_DIR... [--json|--format jsonl] [--out DIR] [--min-confidence X]
 pocr paper.pdf --layout auto     # column-major order for two-column pages
 pocr album book.pdf --out DIR    # artbooks: cards.json + album.md + images/
+pocr album book.pdf --out DIR --pictures layout   # + cropped sub-pictures
 pocr info --json        # GPU, versions, model cache
 pocr warmup             # fetch models + GPU probe
 ```
@@ -19,6 +20,9 @@ pocr warmup             # fetch models + GPU probe
 - Parse stdout only: `--json` is one document, `jsonl` is one object per file
   (`meta` on the first). Diagnostics go to stderr; add `-q` in pipelines.
 - Exit codes: `0` ok, `2` usage, `3` bad/missing input, `4` engine failure.
+- Album sub-pictures (`--pictures layout`) are optimistic: the layout detector
+  is document-oriented and can merge or miss panels. Check `pictures[]` before
+  trusting crops; captions are attached via `text_block_ids`.
 - Lines are sorted geometrically by default, so two-column pages interleave.
   Pass `--layout auto` (or `columns`) for papers/reports; the page's `layout`
   metadata says whether a split was applied. Mixed layouts (title pages,

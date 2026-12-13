@@ -46,6 +46,23 @@ for card in data["cards"]:
     assert image.exists(), image
     assert card["bbox_pt"][2] > 0 and card["bbox_pt"][3] > 0
     assert card["neighbors"]["next"] or card["page"] == 2
+    assert isinstance(card["pictures"], list)
+    for block in card["text_blocks"]:
+        assert block["id"].startswith("b"), block["id"]
+
+# Pure logic checks for the Tier 2 picture filter/association (no model load).
+from pocr.pictures import PictureRegion, assign_text_blocks, filter_regions
+
+raw = [
+    PictureRegion((0, 0, 1280, 1585), 0.99, "image"),      # page-spanning false positive
+    PictureRegion((100, 100, 400, 400), 0.90, "image"),    # valid
+    PictureRegion((500, 500, 700, 700), 0.10, "image"),    # low score
+]
+kept = filter_regions(raw, 1280, 1585)
+assert len(kept) == 1, kept
+blocks = [{"id": "b01", "bbox_px": [100, 100, 300, 300], "text": "caption"}]
+owned = assign_text_blocks(blocks, kept, 1280, 1585)
+assert owned == [[0]], owned
 markdown = next(root.glob("*/album.md")).read_text(encoding="utf-8")
 assert "ALBUM CARD ONE" in markdown and "ALBUM CARD TWO" in markdown
 assert '<a id="p0001">' in markdown

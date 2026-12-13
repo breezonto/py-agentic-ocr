@@ -32,7 +32,7 @@ makes that unit explicit:
                     └─────────────────────────────────────────────────────────────┘
 ```
 
-A card is deliberately **flat**:
+A card is deliberately **flat** by default:
 
 - one **image** (the page picture),
 - zero or more **text blocks**, each with geometry,
@@ -41,6 +41,10 @@ A card is deliberately **flat**:
 There is no nested "picture → caption → words" tree. Flat cards are easy to
 index, diff, filter, and lay out on a canvas. The hierarchy is reconstructed
 when needed (`card.text_blocks[].lines` keeps the OCR provenance).
+
+When a page contains several isolated illustrations, `--pictures layout` adds an
+optional `pictures[]` array of cropped sub-pictures, each with its own
+captions. The page card stays the parent and remains the fallback.
 
 ### Why page-level cards?
 
@@ -177,6 +181,7 @@ a caption, a heading, a column of vertical Japanese, etc.
 
 | Field | Type | Description |
 |---|---|---|
+| `id` | string `^b[0-9]{2,}$` | Block id within the card (`b01`, `b02`, …); referenced by `pictures[].text_block_ids`. |
 | `zone` | enum | Coarse position: `top`, `bottom`, `left`, `right`, `center` (see §5.3). |
 | `bbox_px` | `[x0, y0, x1, y1]` numbers | Block bounding box in **image pixels**. |
 | `anchor` | `[x, y]`, each 0–1 | Normalised block centre: `((x0+x1)/2/width, (y0+y1)/2/height)`. DPI-independent; the field a canvas would use to place a text note. |
@@ -200,6 +205,41 @@ a caption, a heading, a column of vertical Japanese, etc.
 | `stats.text_area_ratio` | number 0–1 | Sum of block bbox areas ÷ page area, clipped to 1. A cheap density signal; overlaps and big display type inflate it. |
 | `neighbors.prev` | string \| null | Previous card id; `null` on the first card. |
 | `neighbors.next` | string \| null | Next card id; `null` on the last card. |
+
+### 4.6 `pictures[]` (optional, `--pictures layout`)
+
+Picture-heavy pages can contain several isolated illustrations. With
+`pocr album --pictures layout`, the page card gains a `pictures` array: one
+entry per detected sub-picture, with a cropped image and its own text. The page
+card is still the parent; existing fields are unchanged.
+
+```json
+{
+  "id": "p0042-01",
+  "label": "image",
+  "score": 0.71,
+  "bbox_px": [95, 558, 435, 1022],
+  "anchor": [0.207, 0.4984],
+  "image": "images/0042-01.jpg",
+  "text": "第51回\nHIROOTOMO'S\n…",
+  "text_block_ids": ["b02", "b03"]
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string `^p[0-9]{4,}-[0-9]{2,}$` | Parent card id + two-digit picture ordinal (`p0042-01`). |
+| `label` | string | Detector label (`image` for PP-DocLayout). |
+| `score` | number 0–1 | Detector confidence. |
+| `bbox_px` | `[x0, y0, x1, y1]` | Crop rectangle in page-image pixels. |
+| `anchor` | `[x, y]` 0–1 | Normalised picture centre, for canvas placement. |
+| `image` | string | Cropped image path relative to the album directory. |
+| `text` | string | Text blocks assigned to this picture (blank-line joined). |
+| `text_block_ids` | string[] | Ids of the assigned `text_blocks[]` entries. |
+
+Assignment is geometric: a text block belongs to the picture containing its
+centre, otherwise to the nearest picture edge within 10 % of the page diagonal.
+Blocks that match no picture remain page-level and are listed on the card only.
 
 ---
 
@@ -287,6 +327,13 @@ schema encodes most of them.
 11. `stats.blocks == len(text_blocks)` and `stats.lines` equals the total number
     of lines across blocks (post-confidence filtering).
 12. `line.score` ∈ [0, 1]; every line box has at least 3 points.
+13. Every text block has an `id` unique within the card (`b01`, `b02`, …).
+14. `pictures[].id` is `<card id>-NN`; `text_block_ids` reference blocks of the
+    same card, and each block id appears in at most one picture.
+15. `pictures[].bbox_px` lies inside the page image and `anchor` is its
+    normalised centre (4 decimals).
+16. `pictures[].image` exists on disk and is the crop of `bbox_px` from the
+    page image.
 
 Uniqueness of ids is not expressible in JSON Schema; it holds because ids are
 derived from page numbers and pages are processed once.
@@ -297,9 +344,9 @@ derived from page numbers and pages are processed once.
 
 The normative schema is
 [`schema/card-model.schema.json`](../schema/card-model.schema.json), draft
-2020-12. It defines `album`, `card`, `image`, `textBlock`, `line`, `stats`, and
-`neighbors` under `$defs`, and uses `prefixItems` + `items: false` for fixed
-tuples so a box cannot silently grow or shrink.
+2020-12. It defines `album`, `card`, `image`, `textBlock`, `line`, `stats`,
+`neighbors`, and `picture` under `$defs`, and uses `prefixItems` +
+`items: false` for fixed tuples so a box cannot silently grow or shrink.
 
 Validate a generated album (jsonschema is not a runtime dependency; `uv` can
 load it on demand):
@@ -334,6 +381,7 @@ ranges.
 | `stats.text_area_ratio` | Σ block bbox areas ÷ page area, clipped to 1. |
 | `text` | Blocks joined with a blank line. |
 | `neighbors` | Second pass after all cards exist. |
+| `pictures[]` | `LayoutPictureDetector` proposes regions, `filter_regions()` drops small/large/low-score/overlapping boxes, `assign_text_blocks()` attaches captions, and crops are saved as `images/<page>-NN.jpg`. |
 
 ---
 
@@ -354,6 +402,12 @@ jq -r '.cards[] | select(.classification=="text") | .id' vol-1/cards.json
 
 # anchors for text near the top of the page (y < 0.2)
 jq -r '.cards[] | .text_blocks[] | select(.anchor[1] < 0.2) | "\(.anchor) \(.text)"' vol-1/cards.json
+
+# sub-pictures per page (only with --pictures layout)
+jq -r '.cards[] | .page as $p | .pictures[] | "\($p): \(.id) \(.image) \(.score)"' vol-1/cards.json
+
+# pictures with no assigned caption (candidates for manual review)
+jq -r '.cards[] | .pictures[] | select(.text_block_ids | length == 0) | .id' vol-1/cards.json
 ```
 
 ### Building a canvas board (future PureRef integration)
@@ -400,7 +454,8 @@ persisting the layout, and linking notes to image nodes is REQ-2 future work.
 - Consumers should ignore unknown properties and tolerate absent optional
   fields, which is why the schema does not set `additionalProperties: false`.
 - Candidate extensions:
-  - `subcards[]` for collage pages (one card per picture, parent page card);
+  - masks/alpha crops for non-rectangular pictures (current crops are axis-aligned);
+  - picture-level text confidence or caption metadata;
   - `board` coordinates / a saved PureRef layout;
   - OCR language confidence per block, or a normalised `caption` field;
   - page `rotation` or trim boxes for deskewed scans.
@@ -429,6 +484,7 @@ Any of these can be added alongside v1 fields and documented here.
 ## 12. Related documents
 
 - [REQ-2 — artbook card model and album mode](requirements/REQ-2.md)
+- [REQ-3 — sub-picture extraction (Tier 2 layout detector)](requirements/REQ-3.md)
 - [ARCHITECTURE — album pipeline](ARCHITECTURE.md#album-mode-artbooks)
 - [README — album mode](../README.md#album-mode-artbooks)
 - [schema/card-model.schema.json](../schema/card-model.schema.json)

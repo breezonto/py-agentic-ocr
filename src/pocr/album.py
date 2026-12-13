@@ -38,6 +38,11 @@ from PIL import Image
 
 from . import __version__
 from .engine import OcrEngine, _line_span, _order_reading_order
+from .pictures import (
+    LayoutPictureDetector,
+    assign_text_blocks,
+    filter_regions,
+)
 
 CARDS_SCHEMA_VERSION = 1
 
@@ -195,6 +200,10 @@ def process_album(
     dpi: float = 200.0,
     limit: int | None = None,
     min_confidence: float = 0.5,
+    detector: LayoutPictureDetector | None = None,
+    picture_min_area: float = 0.02,
+    picture_max_area: float = 0.60,
+    picture_min_score: float = 0.3,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Process one PDF into `<out_root>/<slug>/{album.md,cards.json,images/}`."""
@@ -220,6 +229,9 @@ def process_album(
             result = engine.run_image(image, index)
             image_width, image_height = result.width, result.height
             blocks, text_ratio = _build_blocks(result.lines, image_width, image_height)
+            for block_index, block in enumerate(blocks):
+                block["id"] = f"b{block_index + 1:02d}"
+
             text = "\n\n".join(block["text"] for block in blocks)
             if not blocks:
                 classification = "artwork"
@@ -227,6 +239,44 @@ def process_album(
                 classification = "text"
             else:
                 classification = "captioned"
+
+            pictures: list[dict[str, Any]] = []
+            if detector is not None:
+                proposals = detector.detect(target)
+                regions = filter_regions(
+                    proposals,
+                    image_width,
+                    image_height,
+                    min_area=picture_min_area,
+                    max_area=picture_max_area,
+                    min_score=picture_min_score,
+                )
+                owned_blocks = assign_text_blocks(blocks, regions, image_width, image_height)
+                for picture_index, (region, owned) in enumerate(zip(regions, owned_blocks)):
+                    x0 = max(0, int(round(region.bbox[0])))
+                    y0 = max(0, int(round(region.bbox[1])))
+                    x1 = min(image_width, int(round(region.bbox[2])))
+                    y1 = min(image_height, int(round(region.bbox[3])))
+                    if x1 - x0 < 20 or y1 - y0 < 20:
+                        continue
+                    crop_path = images_dir / f"{index + 1:04d}-{picture_index + 1:02d}.jpg"
+                    image.crop((x0, y0, x1, y1)).save(crop_path, "JPEG", quality=92)
+                    owned_text = "\n\n".join(blocks[position]["text"] for position in owned)
+                    pictures.append(
+                        {
+                            "id": f"p{index + 1:04d}-{picture_index + 1:02d}",
+                            "label": region.label,
+                            "score": round(region.score, 4),
+                            "bbox_px": [x0, y0, x1, y1],
+                            "anchor": [
+                                round((x0 + x1) / 2 / image_width, 4),
+                                round((y0 + y1) / 2 / image_height, 4),
+                            ],
+                            "image": _image_relative(crop_path, album_dir),
+                            "text": owned_text,
+                            "text_block_ids": [blocks[position]["id"] for position in owned],
+                        }
+                    )
 
             cards.append(
                 {
@@ -242,6 +292,7 @@ def process_album(
                     },
                     "bbox_pt": [0.0, 0.0, round(page_width, 2), round(page_height, 2)],
                     "text": text,
+                    "pictures": pictures,
                     "text_blocks": blocks,
                     "stats": {
                         "lines": len(result.lines),
@@ -295,6 +346,8 @@ def process_album(
         "cards": len(cards),
         "with_text": sum(1 for card in cards if card["text"]),
         "text_pages": sum(1 for card in cards if card["classification"] == "text"),
+        "pictures": sum(len(card["pictures"]) for card in cards),
+        "pages_with_pictures": sum(1 for card in cards if card["pictures"]),
         "images": pages,
         "elapsed_s": round(time.perf_counter() - started, 1),
     }
@@ -316,20 +369,50 @@ def _write_markdown(album_dir: Path, album: dict[str, Any], cards: list[dict[str
         out.append("")
         out.append(
             f'<!-- pocr-card id={card["id"]} classification={card["classification"]} '
-            f'blocks={len(card["text_blocks"])} -->'
+            f'blocks={len(card["text_blocks"])} pictures={len(card["pictures"])} -->'
         )
         out.append("")
         out.append(f"## Page {card['page']}")
         out.append("")
         out.append(f"![Page {card['page']}]({card['image']['path']})")
         out.append("")
-        if card["text"]:
+        # With sub-pictures, captions are shown under their picture; only text
+        # that belongs to no picture is repeated at page level.
+        assigned = {block_id for picture in card["pictures"]
+                    for block_id in picture["text_block_ids"]}
+        if card["pictures"]:
+            page_text = "\n\n".join(
+                block["text"] for block in card["text_blocks"] if block["id"] not in assigned
+            )
+        else:
+            page_text = card["text"]
+        if page_text:
+            out.append("")
             for block in card["text_blocks"]:
+                if card["pictures"] and block["id"] in assigned:
+                    continue
                 for line in block["text"].splitlines():
                     out.append(f"> {line}")
                 out.append(">")
             out.pop()  # drop the trailing empty quote marker
             out.append("")
+        if card["pictures"]:
+            out.append("### Pictures")
+            out.append("")
+            for picture_index, picture in enumerate(card["pictures"], start=1):
+                out.append(
+                    f'<!-- pocr-picture id={picture["id"]} label={picture["label"]} '
+                    f'score={picture["score"]} -->'
+                )
+                out.append("")
+                out.append(f"#### Picture {picture_index}")
+                out.append("")
+                out.append(f'![Picture {picture_index}]({picture["image"]})')
+                out.append("")
+                if picture["text"]:
+                    for line in picture["text"].splitlines():
+                        out.append(f"> {line}")
+                    out.append("")
         out.append("---")
         out.append("")
     (album_dir / "album.md").write_text("\n".join(out), encoding="utf-8")
@@ -340,7 +423,7 @@ def write_index(out_root: Path, summaries: list[dict[str, Any]]) -> Path:
     total_cards = sum(item["cards"] for item in summaries)
     rows = [
         f"| [{item['title']}]({item['dir']}/album.md) | {item['pages']} | "
-        f"{item['cards']} | {item['with_text']} |"
+        f"{item['cards']} | {item['with_text']} | {item['pictures']} |"
         for item in summaries
     ]
     body = [
@@ -352,8 +435,8 @@ def write_index(out_root: Path, summaries: list[dict[str, Any]]) -> Path:
         "Each album has `album.md` (human-readable) and `cards.json` "
         "(picture-oriented card model with text anchors).",
         "",
-        "| Album | Pages | Cards | Pages with text |",
-        "|---|---|---|---|",
+        "| Album | Pages | Cards | Pages with text | Pictures |",
+        "|---|---|---|---|---|",
         *rows,
         "",
     ]

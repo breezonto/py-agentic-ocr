@@ -44,6 +44,9 @@ For artbooks/albums (picture-heavy PDFs), use `pocr album` instead of
 embedded JPEG), clusters sparse OCR text into blocks with pixel boxes and
 normalised anchors, and writes `cards.json` (page cards) plus human-readable
 `album.md` with the images. Defaults: `--lang japan`, `--min-confidence 0.5`.
+Add `--pictures layout` to also crop sub-pictures per page into `pictures[]`
+(PaddleOCR PP-DocLayout; coarse on dense collages — verify crops before relying
+on them).
 Card schema and field semantics:
 `/home/breezonto/workspace/ocr/docs/CARD_MODEL.md`.
 

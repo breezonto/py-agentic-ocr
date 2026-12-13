@@ -23,6 +23,7 @@ first use. Observed on this machine (2026-12-13, `paddleocr==3.8.0`):
 |---|---|---|---|---|
 | Text detection | `PP-OCRv6_medium_det` | `PaddlePaddle/PP-OCRv6_medium_det` @ `8e0f56fb2ef86b461d99cfc7ac5c137738985f61` | 62,320,276 B (59.4 MiB) | `85218d2e3d98f5a21c58b4220627be923a97aee5db3cc71f39536ab31ac53960` |
 | Text recognition | `PP-OCRv6_medium_rec` | `PaddlePaddle/PP-OCRv6_medium_rec` @ `e5a92bcbc5cc1b494628e458d267778f0704fd7c` | 76,884,474 B (73.3 MiB) | `1b01c79a914587933f615569e75de54f2e638ebb5d3f3b3c1b38c24ede8c7319` |
+| Layout detection (optional) | `PP-DocLayout_plus-L` | `PaddlePaddle/PP-DocLayout_plus-L` (revision resolved by PaddleX) | 125 MB | `24ca3e2e442164505e250deef59f7ee9a54ea12dd32875c9cd6155d959dc97da` |
 
 Each directory contains `inference.json`, `inference.yml`,
 `inference.pdiparams`, `README.md`, and `.gitattributes`.
@@ -36,6 +37,9 @@ Notes:
   `pocr` does not pin a Hugging Face revision; it relies on PaddleX's resolver.
   If you need byte-identical weights, keep and ship the cache directory (and
   check the checksums) rather than relying on re-downloads.
+- `PP-DocLayout_plus-L` is downloaded only when `pocr album --pictures layout`
+  is used. It is a document layout model (RT-DETR-L, 20 categories) and is
+  independent of the OCR det/rec models.
 
 ## Where models live
 
