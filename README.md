@@ -218,8 +218,10 @@ Abridged `cards.json`:
 `album.md` uses the same ids as anchors (`<a id="p0001">`), an HTML comment with
 the card id/classification, the page image, and the text as blockquote
 paragraphs. The schema and the PureRef integration plan are in
-[docs/requirements/REQ-2.md](docs/requirements/REQ-2.md); canvas integration is
-not implemented.
+[docs/CARD_MODEL.md](docs/CARD_MODEL.md) and
+[docs/requirements/REQ-2.md](docs/requirements/REQ-2.md); the machine schema is
+[schema/card-model.schema.json](schema/card-model.schema.json), and canvas
+integration is not implemented.
 
 Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
 (render fallback), `--min-confidence 0.5`, `--det-limit-side-len 1280`,
@@ -275,7 +277,7 @@ device.
 
 ```bash
 ./scripts/smoke.sh        # version, GPU, OCR, exit codes, layout modes — ~8 s
-./scripts/test-album.sh   # album mode on a generated 2-page PDF — ~5 s
+./scripts/test-album.sh   # album mode + cards.json schema validation — ~10 s
 ```
 
 There is no pytest suite yet; every contract check lives in `scripts/smoke.sh`
@@ -311,5 +313,6 @@ so it can run in a fresh environment. See
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | process/data flow, module boundaries, ordering, device selection, extension points |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | file layout, debug loop, tests, coding rules, verification facts |
 | [docs/MODELS.md](docs/MODELS.md) | model sources, checksums, offline and multi-device deployment |
+| [docs/CARD_MODEL.md](docs/CARD_MODEL.md) | card model tutorial + field reference, coordinates, invariants, JSON Schema |
 | [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md) | multi-column reading order: `--layout` design, thresholds, limitations |
 | [docs/requirements/REQ-2.md](docs/requirements/REQ-2.md) | artbook card model, album mode, PureRef integration plan |

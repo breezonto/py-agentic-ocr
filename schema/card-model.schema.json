@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://py-agentic-ocr.local/schema/card-model.schema.json",
+  "title": "pocr artbook card model",
+  "description": "Picture-oriented page cards produced by `pocr album`. One card per PDF page: the page image plus the OCR text blocks attached to it, with pixel boxes and normalised anchors preserving picture/text proximity.",
+  "type": "object",
+  "required": ["schema_version", "kind", "album", "cards"],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Contract version. Additive fields do not bump this; removals/renames do."
+    },
+    "kind": {
+      "const": "artbook-cards",
+      "description": "Discriminator for the document family."
+    },
+    "album": { "$ref": "#/$defs/album" },
+    "cards": {
+      "type": "array",
+      "description": "One card per processed page, in page order.",
+      "items": { "$ref": "#/$defs/card" }
+    }
+  },
+  "$defs": {
+    "point": {
+      "description": "A 2D point [x, y] in the coordinate space named by its container.",
+      "type": "array",
+      "prefixItems": [{ "type": "number" }, { "type": "number" }],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "box4": {
+      "description": "Axis-aligned rectangle [x0, y0, x1, y1] with x0<=x1, y0<=y1.",
+      "type": "array",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "items": false,
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "album": {
+      "type": "object",
+      "required": ["title", "source", "pages", "cards", "lang", "min_confidence", "generated_at", "generator"],
+      "properties": {
+        "title": { "type": "string", "description": "Human title, derived from the PDF filename stem." },
+        "source": { "type": "string", "description": "Absolute path of the source PDF at generation time." },
+        "volume": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Volume number parsed from the filename, or null."
+        },
+        "pages": { "type": "integer", "minimum": 0, "description": "Pages processed (equals cards unless --limit was used)." },
+        "cards": { "type": "integer", "minimum": 0, "description": "Number of cards emitted; equals len(cards)." },
+        "lang": { "type": "string", "description": "PaddleOCR language used (e.g. japan)." },
+        "min_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "generated_at": { "type": "string", "description": "UTC ISO-8601 timestamp." },
+        "generator": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "const": "pocr" },
+            "version": { "type": "string" }
+          }
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": ["path", "width", "height", "source"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Image path relative to the album directory (e.g. images/0001.jpg)."
+        },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "source": {
+          "enum": ["embedded", "render"],
+          "description": "embedded = the PDF's own JPEG copied byte-for-byte; render = page rasterised at --dpi."
+        },
+        "dpi": {
+          "type": ["number", "null"],
+          "description": "Effective image resolution: width / (page width in points / 72)."
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["lines", "blocks", "text_area_ratio"],
+      "properties": {
+        "lines": { "type": "integer", "minimum": 0, "description": "OCR lines kept after confidence filtering." },
+        "blocks": { "type": "integer", "minimum": 0, "description": "Number of clustered text blocks." },
+        "text_area_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Sum of block bounding-box areas divided by page area; approximate density."
+        }
+      }
+    },
+    "neighbors": {
+      "type": "object",
+      "required": ["prev", "next"],
+      "properties": {
+        "prev": { "type": ["string", "null"], "description": "Previous card id or null on page 1." },
+        "next": { "type": ["string", "null"], "description": "Next card id or null on the last page." }
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": ["text", "score", "box"],
+      "properties": {
+        "text": { "type": "string" },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "box": {
+          "type": "array",
+          "description": "Quad polygon in image pixels, typically 4 [x, y] points.",
+          "items": { "$ref": "#/$defs/point" },
+          "minItems": 3
+        }
+      }
+    },
+    "textBlock": {
+      "type": "object",
+      "required": ["zone", "bbox_px", "anchor", "text", "lines"],
+      "properties": {
+        "zone": {
+          "enum": ["top", "bottom", "left", "right", "center"],
+          "description": "Coarse location of the block on the page."
+        },
+        "bbox_px": {
+          "allOf": [{ "$ref": "#/$defs/box4" }],
+          "description": "Block bounding box in image pixels."
+        },
+        "anchor": {
+          "description": "Normalised block centre [x/width, y/height], each 0..1.",
+          "type": "array",
+          "prefixItems": [
+            { "type": "number", "minimum": 0, "maximum": 1 },
+            { "type": "number", "minimum": 0, "maximum": 1 }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "text": { "type": "string", "description": "Block text, lines joined with newlines." },
+        "lines": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/line" },
+          "description": "Source OCR lines in reading order for this block."
+        }
+      }
+    },
+    "card": {
+      "type": "object",
+      "required": ["id", "page", "classification", "image", "bbox_pt", "text", "text_blocks", "stats", "neighbors"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^p[0-9]{4,}$",
+          "description": "Stable card id within the album, e.g. p0001 (page 1)."
+        },
+        "page": { "type": "integer", "minimum": 1, "description": "1-based page number." },
+        "classification": {
+          "enum": ["artwork", "captioned", "text"],
+          "description": "artwork = no text; text = >=20 lines or >=15% text area; otherwise captioned."
+        },
+        "image": { "$ref": "#/$defs/image" },
+        "bbox_pt": {
+          "allOf": [{ "$ref": "#/$defs/box4" }],
+          "description": "Page rectangle in PDF points, normally [0, 0, page_width, page_height]."
+        },
+        "text": {
+          "type": "string",
+          "description": "All block texts joined with a blank line; empty when no text was detected."
+        },
+        "text_blocks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/textBlock" }
+        },
+        "stats": { "$ref": "#/$defs/stats" },
+        "neighbors": { "$ref": "#/$defs/neighbors" }
+      }
+    }
+  }
+}

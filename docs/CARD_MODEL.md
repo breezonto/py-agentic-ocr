@@ -1,0 +1,434 @@
+# py-agentic-ocr — The Artbook Card Model (schema v1)
+
+This document explains the JSON produced by `pocr album`. It is both a
+**reference** (field-by-field contract) and a **tour** of the design decisions,
+so the model can be extended without breaking consumers.
+
+The machine-readable schema is
+[`schema/card-model.schema.json`](../schema/card-model.schema.json) (JSON Schema
+draft 2020-12). The requirement that motivated it is
+[REQ-2](requirements/REQ-2.md).
+
+---
+
+## 1. The mental model
+
+An artbook page is a **picture that may carry a little text**. The card model
+makes that unit explicit:
+
+```
+                    ┌──────────────────────────── card ───────────────────────────┐
+                    │                                                             │
+                    │   image:  images/0001.jpg   (1280 × 1585 px, 300 dpi)        │
+                    │   ┌──────────────────────────────────────────────────────┐  │
+                    │   │  "OTOMO KATSUHIRO"        ← text_block, zone: top    │  │
+                    │   │                                                      │  │
+                    │   │              [ artwork ]                             │  │
+                    │   │                                                      │  │
+                    │   │  "THE MEMORY OF AKIRA …"  ← text_block, zone: bottom │  │
+                    │   └──────────────────────────────────────────────────────┘  │
+                    │   text_blocks[] carry bbox_px + anchor → proximity data      │
+                    │   id = p0001 · page = 1 · classification = captioned         │
+                    └─────────────────────────────────────────────────────────────┘
+```
+
+A card is deliberately **flat**:
+
+- one **image** (the page picture),
+- zero or more **text blocks**, each with geometry,
+- a few **derived stats** and **navigation links**.
+
+There is no nested "picture → caption → words" tree. Flat cards are easy to
+index, diff, filter, and lay out on a canvas. The hierarchy is reconstructed
+when needed (`card.text_blocks[].lines` keeps the OCR provenance).
+
+### Why page-level cards?
+
+In the source PDFs, a page *is* one embedded JPEG scan; that object defines the
+picture unit. Splitting a collage page into its sub-pictures would require
+picture segmentation, which this pipeline intentionally does not attempt (see
+REQ-2 future work). A page card is therefore honest about what the PDF
+contains: one picture, its caption text, and where that text sits.
+
+---
+
+## 2. Document envelope
+
+`cards.json` is one document per album:
+
+```json
+{
+  "schema_version": 1,
+  "kind": "artbook-cards",
+  "album": { … metadata … },
+  "cards": [ … one per page, in page order … ]
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | Contract version; currently `1`. Additive changes do **not** bump it. |
+| `kind` | string | Always `"artbook-cards"`; lets a consumer distinguish this from `pocr run` output. |
+| `album` | object | Provenance and counts for the whole PDF. |
+| `cards` | array | The card list. |
+
+The album object:
+
+```json
+{
+  "title": "Akira Club The Memory of Akira Lives on in Our Hearts Vol 1",
+  "source": "/abs/path/to/vol 1.pdf",
+  "volume": 1,
+  "pages": 130,
+  "cards": 130,
+  "lang": "japan",
+  "min_confidence": 0.5,
+  "generated_at": "2026-12-13T23:53:37+00:00",
+  "generator": {"name": "pocr", "version": "0.3.0"}
+}
+```
+
+- `pages` counts pages **processed** (so it equals `len(cards)`); when `--limit`
+  is used it is the limited count, not the PDF's total.
+- `source` is an absolute path recorded at generation time; it is provenance,
+  not a portable link.
+- `generated_at` is UTC ISO-8601.
+
+---
+
+## 3. A complete card
+
+This example is schema-valid (values are illustrative, geometry is
+self-consistent):
+
+```json
+{
+  "id": "p0042",
+  "page": 42,
+  "classification": "captioned",
+  "image": {
+    "path": "images/0042.jpg",
+    "width": 1280,
+    "height": 1585,
+    "source": "embedded",
+    "dpi": 300.0
+  },
+  "bbox_pt": [0.0, 0.0, 307.2, 380.4],
+  "text": "Title page of Episode 032\nYoung Magazine (Aug. 4, '86)",
+  "text_blocks": [
+    {
+      "zone": "bottom",
+      "bbox_px": [900.0, 1440.0, 1240.0, 1520.0],
+      "anchor": [0.8359, 0.9338],
+      "text": "Title page of Episode 032\nYoung Magazine (Aug. 4, '86)",
+      "lines": [
+        {
+          "text": "Title page of Episode 032",
+          "score": 0.97,
+          "box": [[900.0, 1440.0], [1240.0, 1440.0], [1240.0, 1480.0], [900.0, 1480.0]]
+        },
+        {
+          "text": "Young Magazine (Aug. 4, '86)",
+          "score": 0.95,
+          "box": [[900.0, 1484.0], [1240.0, 1484.0], [1240.0, 1520.0], [900.0, 1520.0]]
+        }
+      ]
+    }
+  ],
+  "stats": {"lines": 2, "blocks": 1, "text_area_ratio": 0.0134},
+  "neighbors": {"prev": "p0041", "next": "p0043"}
+}
+```
+
+A page with no detected text is the same shape with `text: ""`,
+`text_blocks: []`, `classification: "artwork"`, and `stats` zeroed.
+
+---
+
+## 4. Field reference
+
+### 4.1 `card`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string, `^p[0-9]{4,}$` | yes | Stable identifier within the album: `p` + page padded to 4 digits (`p0001`). Use it as the canonical key, not the array index. |
+| `page` | integer ≥ 1 | yes | 1-based page number in the source PDF. |
+| `classification` | enum | yes | `artwork` (no text), `text` (≥ 20 lines or ≥ 15 % text area), otherwise `captioned`. Evaluated in that order. |
+| `image` | object | yes | The picture (see 4.2). |
+| `bbox_pt` | `[x0, y0, x1, y1]` numbers | yes | The page rectangle in **PDF points**, normally `[0, 0, width_pt, height_pt]`. Resolution-independent. |
+| `text` | string | yes | All block texts joined with a blank line (`"\n\n"`); empty when no text. This is the convenience field for search/embedding. |
+| `text_blocks` | array | yes | Spatially clustered OCR text (see 4.3); sorted top-to-bottom, left-to-right by block bbox. |
+| `stats` | object | yes | Derived numbers (see 4.5). |
+| `neighbors` | object | yes | `{prev, next}` card ids or `null` at the ends. |
+
+### 4.2 `image`
+
+| Field | Type | Description |
+|---|---|---|
+| `path` | string | Image path **relative to the album directory** (the directory containing `cards.json`), e.g. `images/0001.jpg`. |
+| `width`, `height` | integer ≥ 1 | Pixel dimensions of the actual file. |
+| `source` | `embedded` \| `render` | `embedded`: the PDF's own JPEG was copied byte-for-byte. `render`: the page was rasterised at `--dpi` because it was not a single full-page JPEG (vector pages, multiple images). |
+| `dpi` | number \| null | Effective resolution: `width / (page_width_pt / 72)`. For the AKIRA scans this is 300. |
+
+### 4.3 `text_block`
+
+Text blocks are OCR lines merged by proximity. Each block is one visual unit:
+a caption, a heading, a column of vertical Japanese, etc.
+
+| Field | Type | Description |
+|---|---|---|
+| `zone` | enum | Coarse position: `top`, `bottom`, `left`, `right`, `center` (see §5.3). |
+| `bbox_px` | `[x0, y0, x1, y1]` numbers | Block bounding box in **image pixels**. |
+| `anchor` | `[x, y]`, each 0–1 | Normalised block centre: `((x0+x1)/2/width, (y0+y1)/2/height)`. DPI-independent; the field a canvas would use to place a text note. |
+| `text` | string | Block text, its lines joined with `"\n"`. |
+| `lines` | array | The OCR lines that make the block, in reading order (see 4.4). |
+
+### 4.4 `line`
+
+| Field | Type | Description |
+|---|---|---|
+| `text` | string | Recognised text of the line. |
+| `score` | number 0–1 | PaddleOCR recognition confidence. Lines below `album.min_confidence` were dropped before blocks were built. |
+| `box` | array of `[x, y]` | Quad polygon in image pixels (typically 4 points, top-left → top-right → bottom-right → bottom-left in OCR order). Kept for provenance and precise overlays. |
+
+### 4.5 `stats` and `neighbors`
+
+| Field | Type | Description |
+|---|---|---|
+| `stats.lines` | integer | OCR lines kept after confidence filtering. |
+| `stats.blocks` | integer | Number of text blocks (`len(text_blocks)`). |
+| `stats.text_area_ratio` | number 0–1 | Sum of block bbox areas ÷ page area, clipped to 1. A cheap density signal; overlaps and big display type inflate it. |
+| `neighbors.prev` | string \| null | Previous card id; `null` on the first card. |
+| `neighbors.next` | string \| null | Next card id; `null` on the last card. |
+
+---
+
+## 5. Coordinate systems
+
+Two spaces are used on purpose:
+
+```
+PDF points (page media box)                 image pixels
+┌──────────────────────────┐               ┌──────────────────────────┐
+│ bbox_pt = [0,0,307.2,380.4]              │ bbox_px, line.box        │
+│ 1 pt = 1/72 inch          │  × dpi/72 →  │ 1280 × 1585              │
+└──────────────────────────┘               └──────────────────────────┘
+                                                  │
+                                    anchor = centre ÷ (width,height)
+                                                  ▼
+                                            [0.0 … 1.0]²
+```
+
+- **Points** describe the page in a resolution-independent way — stable across
+  re-renders, useful for printing or cropping.
+- **Pixels** describe the actual image — the only space in which blocks and
+  lines can be drawn.
+- **Anchors** are normalised pixel centres — resolution-independent *and*
+  tied to the visual content, which is what a canvas needs.
+
+All three use a **top-left origin**, x to the right, y downwards.
+
+### 5.1 Worked anchor calculation
+
+From the real page 1 card:
+
+```
+bbox_px = [250, 1373, 1037, 1514]   width = 1280, height = 1585
+anchor.x = (250 + 1037) / 2 / 1280 = 643.5 / 1280  = 0.5027
+anchor.y = (1373 + 1514) / 2 / 1585 = 1443.5 / 1585 = 0.9107
+```
+
+### 5.2 DPI derivation
+
+`dpi = image.width / (bbox_pt[2] / 72)`. For a 1280 px image on a 307.2 pt
+(4.27 in) page: `1280 / 4.27 = 300`.
+
+### 5.3 Zone thresholds
+
+Zones are tested **in this order** (a block in both the left strip and the
+bottom strip reports `bottom`):
+
+```
+┌──────────────────────────── 100 % ────────────────────────────┐
+│  top:    y1 ≤ 16 % of height                                   │
+├───────────────┬───────────────────────────────┬───────────────┤
+│ left:         │                               │         right: │
+│ x1 ≤ 16 %     │           center              │ x0 ≥ 84 %      │
+│ of width      │                               │ of width       │
+├───────────────┴───────────────────────────────┴───────────────┤
+│  bottom: y0 ≥ 84 % of height                                   │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+Order: `top` → `bottom` → `left` → `right` → `center`.
+
+---
+
+## 6. Invariants
+
+Consumers may rely on these; the generator holds them by construction and the
+schema encodes most of them.
+
+1. `schema_version == 1` and `kind == "artbook-cards"`.
+2. `album.cards == len(cards)` and `album.pages == len(cards)` (processed
+   pages).
+3. Cards are in page order: `cards[i].page == i + 1`, and
+   `cards[i].id == "p%04d" % cards[i].page`.
+4. `neighbors.prev` is the previous card's id (or `null`); `neighbors.next` is
+   the next card's id (or `null`).
+5. `image.path` is relative to the album directory and points to an existing
+   file whose real pixel size equals `image.width × image.height`.
+6. `bbox_pt == [0, 0, page_width_pt, page_height_pt]`.
+7. `card.text == "\n\n".join(block.text for block in text_blocks)`.
+8. `text_blocks` are sorted by `(bbox_px[1], bbox_px[0])`; lines inside a block
+   are in reading order (top-down, or right-to-left for vertical Japanese).
+9. `anchor` equals the normalised centre of `bbox_px`, rounded to 4 decimals.
+10. `zone` follows the thresholds and order in §5.3.
+11. `stats.blocks == len(text_blocks)` and `stats.lines` equals the total number
+    of lines across blocks (post-confidence filtering).
+12. `line.score` ∈ [0, 1]; every line box has at least 3 points.
+
+Uniqueness of ids is not expressible in JSON Schema; it holds because ids are
+derived from page numbers and pages are processed once.
+
+---
+
+## 7. Machine-readable schema
+
+The normative schema is
+[`schema/card-model.schema.json`](../schema/card-model.schema.json), draft
+2020-12. It defines `album`, `card`, `image`, `textBlock`, `line`, `stats`, and
+`neighbors` under `$defs`, and uses `prefixItems` + `items: false` for fixed
+tuples so a box cannot silently grow or shrink.
+
+Validate a generated album (jsonschema is not a runtime dependency; `uv` can
+load it on demand):
+
+```bash
+cd /home/breezonto/workspace/ocr
+uv run --with jsonschema python - <<'PY'
+import json, jsonschema
+schema = json.load(open("schema/card-model.schema.json"))
+data = json.load(open("outputs/akira/vol-1/cards.json"))
+jsonschema.validate(data, schema)
+print("valid")
+PY
+```
+
+The schema permits unknown properties (additive evolution) but fixes the
+required set, enumerations, id pattern, coordinate tuple lengths, and numeric
+ranges.
+
+---
+
+## 8. How the fields are produced
+
+| Output | Source in `src/pocr/album.py` |
+|---|---|
+| `image.source` | The page has exactly one `PdfImage` with `DCTDecode` → copy bytes (`embedded`); otherwise render at `--dpi` (`render`). |
+| `image.dpi` | `width / (page_width_pt / 72)`. |
+| `text_blocks` | OCR lines merged when stacked (vertical gap ≤ 1.5 × median line height, horizontal overlap) or side by side (same thresholds, vertical overlap). |
+| block order | Orientation from the *lines* (median height > 1.5 × median width ⇒ vertical Japanese, right-to-left), else the band sorter. |
+| `zone` | Block bbox vs page thresholds (§5.3). |
+| `classification` | No lines → `artwork`; ≥ 20 lines or ratio ≥ 0.15 → `text`; else `captioned`. |
+| `stats.text_area_ratio` | Σ block bbox areas ÷ page area, clipped to 1. |
+| `text` | Blocks joined with a blank line. |
+| `neighbors` | Second pass after all cards exist. |
+
+---
+
+## 9. Consuming the model
+
+Load `cards.json` next to `images/`; resolve image paths against the JSON's
+directory. Some useful `jq` queries:
+
+```bash
+# card inventory: id, page, classification, line count
+jq -r '.cards[] | "\(.id)\t\(.page)\t\(.classification)\t\(.stats.lines)"' vol-1/cards.json
+
+# every bottom-zone caption with its page
+jq -r '.cards[] | .page as $p | .text_blocks[] | select(.zone=="bottom") | "\($p): \(.text)"' vol-1/cards.json
+
+# text-dense pages only
+jq -r '.cards[] | select(.classification=="text") | .id' vol-1/cards.json
+
+# anchors for text near the top of the page (y < 0.2)
+jq -r '.cards[] | .text_blocks[] | select(.anchor[1] < 0.2) | "\(.anchor) \(.text)"' vol-1/cards.json
+```
+
+### Building a canvas board (future PureRef integration)
+
+The model is shaped so a board can be derived without touching OCR:
+
+```python
+import json
+from pathlib import Path
+
+album_dir = Path("outputs/akira/vol-1")
+doc = json.loads((album_dir / "cards.json").read_text())
+
+nodes = []
+for card in doc["cards"]:
+    image_file = album_dir / card["image"]["path"]
+    nodes.append({
+        "type": "image",
+        "src": str(image_file),
+        "page": card["page"],
+        "size": [card["image"]["width"], card["image"]["height"]],
+    })
+    for block in card["text_blocks"]:
+        nodes.append({
+            "type": "note",
+            "text": block["text"],
+            "page": card["page"],
+            "anchor": block["anchor"],   # 0..1 relative to the image
+            "zone": block["zone"],
+        })
+```
+
+This is a sketch, not an integration: placing cards on a dsh-plaza canvas,
+persisting the layout, and linking notes to image nodes is REQ-2 future work.
+
+---
+
+## 10. Versioning and extension
+
+- `schema_version` is an integer contract version. **Additive** fields (a new
+  optional key, a new enum member that consumers can ignore) do not bump it;
+  removing/renaming a field, changing a coordinate space, or changing the
+  meaning of an existing value does.
+- Consumers should ignore unknown properties and tolerate absent optional
+  fields, which is why the schema does not set `additionalProperties: false`.
+- Candidate extensions:
+  - `subcards[]` for collage pages (one card per picture, parent page card);
+  - `board` coordinates / a saved PureRef layout;
+  - OCR language confidence per block, or a normalised `caption` field;
+  - page `rotation` or trim boxes for deskewed scans.
+
+Any of these can be added alongside v1 fields and documented here.
+
+---
+
+## 11. Design rationale, briefly
+
+- **Picture first, text attached.** The card owns the image; text is metadata
+  with geometry, not a separate document. That matches how artbooks are read.
+- **Page as the unit.** It is what the PDF embeds and what the reader sees;
+  it avoids unreliable segmentation while keeping a direct mapping to the book.
+- **Two coordinate spaces.** Points for page layout, pixels for drawing,
+  anchors for layout-independent positioning on a canvas.
+- **Flat over nested.** Easy to filter, index, and render; provenance is still
+  available through `lines`.
+- **JSON authoritative, markdown derived.** `album.md` is a human rendering of
+  the same data; `cards.json` is the machine contract.
+- **Conservative classification.** `classification` and `text_area_ratio` are
+  signals, not truth; the raw `lines` and `boxes` let consumers re-decide.
+
+---
+
+## 12. Related documents
+
+- [REQ-2 — artbook card model and album mode](requirements/REQ-2.md)
+- [ARCHITECTURE — album pipeline](ARCHITECTURE.md#album-mode-artbooks)
+- [README — album mode](../README.md#album-mode-artbooks)
+- [schema/card-model.schema.json](../schema/card-model.schema.json)

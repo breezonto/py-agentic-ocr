@@ -44,6 +44,8 @@ For artbooks/albums (picture-heavy PDFs), use `pocr album` instead of
 embedded JPEG), clusters sparse OCR text into blocks with pixel boxes and
 normalised anchors, and writes `cards.json` (page cards) plus human-readable
 `album.md` with the images. Defaults: `--lang japan`, `--min-confidence 0.5`.
+Card schema and field semantics:
+`/home/breezonto/workspace/ocr/docs/CARD_MODEL.md`.
 
 Exit codes: `0` ok, `2` usage, `3` bad/missing input, `4` engine (model/CUDA)
 failure. On failure with `--json`, stdout still contains

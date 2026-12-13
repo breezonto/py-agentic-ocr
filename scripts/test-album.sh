@@ -25,14 +25,20 @@ PY
 
 "$POCR" album "$WORK/test.pdf" --out "$WORK/out" --lang en --min-confidence 0.3 -q
 
-python3 - "$WORK/out" <<'PY'
+uv run --with jsonschema python - "$WORK/out" "$PWD/schema/card-model.schema.json" <<'PY'
 import json
 import pathlib
 import sys
 
+import jsonschema
+
 root = pathlib.Path(sys.argv[1])
+schema = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+jsonschema.Draft202012Validator.check_schema(schema)
+
 cards_path = next(root.glob("*/cards.json"))
 data = json.loads(cards_path.read_text(encoding="utf-8"))
+jsonschema.validate(data, schema)
 assert data["schema_version"] == 1 and data["kind"] == "artbook-cards", data["kind"]
 assert len(data["cards"]) == 2, len(data["cards"])
 for card in data["cards"]:

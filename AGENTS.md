@@ -25,7 +25,8 @@ pocr warmup             # fetch models + GPU probe
   3+ columns) fall back to `none` — then use per-line `box` to split columns.
 - Contract: [README.md](README.md); model sources:
   [docs/MODELS.md](docs/MODELS.md); design:
-  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); card model:
+  [docs/CARD_MODEL.md](docs/CARD_MODEL.md).
 
 ## Repository rules
 

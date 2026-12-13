@@ -215,8 +215,9 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
 - **Cost** — ~0.4–0.6 s/page on the RTX 3060 (japan model, native 300 dpi);
   embedded JPEGs make image output a copy, not a rasterisation.
 
-See [REQ-2](requirements/REQ-2.md) for the card schema and future work
-(collage splitting, PureRef integration).
+See [CARD_MODEL.md](CARD_MODEL.md) for the schema reference and
+[REQ-2](requirements/REQ-2.md) for the requirement and future work (collage
+splitting, PureRef integration).
 
 ## Extension points
 

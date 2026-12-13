@@ -16,6 +16,10 @@ requirement adds a dedicated **`pocr album`** pipeline that turns such PDFs into
 
 Implemented in **0.3.0**.
 
+The normative schema reference and design tour live in
+[docs/CARD_MODEL.md](../CARD_MODEL.md); the machine-readable JSON Schema is
+[schema/card-model.schema.json](../../schema/card-model.schema.json).
+
 ## Motivation
 
 The two AKIRA Club volumes (130 + 115 pages) are 1:1 page scans: every PDF page
@@ -120,6 +124,8 @@ the text as blockquote paragraphs.
   agent-readable (stable ids, HTML comments, links to `cards.json`).
 - [x] Both AKIRA volumes transform without errors; counts are reported in
   `index.md` and the CLI summary.
+- [x] `cards.json` validates against the published JSON Schema
+  (`schema/card-model.schema.json`), checked by `scripts/test-album.sh`.
 - [x] The card JSON is shaped for a future PureRef-style canvas: image path,
   page order, anchor coordinates, zones, neighbours.
 - [x] No integration with dsh-plaza is performed (future work).

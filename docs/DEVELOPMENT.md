@@ -20,11 +20,12 @@
 | `src/pocr/__init__.py` | `__version__`. |
 | `scripts/smoke.sh` | Contract test; the only test suite today. |
 | `scripts/test-album.sh` | Album-mode contract test on a generated two-page PDF. |
+| `schema/card-model.schema.json` | Machine-readable JSON Schema for `cards.json` (draft 2020-12); validated by `test-album.sh`. |
 | `scripts/make-samples.py` | Regenerates the committed sample images. |
 | `samples/` | `tiny.png` (smoke), `demo.png` (single column), `two-column.png` (REQ-1 fixture). |
 | `.dsh/skills/paddleocr/SKILL.md` | Agent skill (project copy; the installed copy lives in `~/.dsh/skills/paddleocr/`). |
 | `AGENTS.md` | Instructions for coding agents working in this repo. |
-| `docs/` | Architecture, this guide, models, requirement specs. |
+| `docs/` | Architecture, this guide, models, card model reference, requirement specs. |
 | `models/` | Downloaded weights; **gitignored**, see [MODELS.md](MODELS.md). |
 | `.venv/` | uv environment; **gitignored** (~6.7 GB). |
 
@@ -101,6 +102,10 @@ process by design.
 6. the default two-column output still interleaves (no silent default change);
 7. `--layout auto` splits `samples/two-column.png` and leaves `samples/demo.png`
    byte-identical to the default.
+
+`scripts/test-album.sh` additionally validates the generated `cards.json`
+against `schema/card-model.schema.json`; it pulls `jsonschema` on demand with
+`uv run --with jsonschema`, so the project lockfile stays runtime-only.
 
 Add a check there when you add a flag or a schema field; keep it hermetic
 (cached models, no network, no GPU assumptions beyond a visible device). For
