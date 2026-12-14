@@ -22,6 +22,7 @@
 | `scripts/smoke.sh` | Contract test; the only test suite today. |
 | `scripts/test-album.sh` | Album-mode contract test on a generated two-page PDF. |
 | `scripts/compare-pictures.py` | Scores picture backends against labelled boxes (IoU/P/R/F1), draws overlays and writes `metrics.json`. |
+| `scripts/analyze-full-experiment.py` | Full-corpus QA: per-page integrity, coverage, background/mask stats, method consistency; writes CSV/JSON/Markdown. |
 | `schema/card-model.schema.json` | Machine-readable JSON Schema for `cards.json` (draft 2020-12); validated by `test-album.sh`. |
 | `scripts/make-samples.py` | Regenerates the committed sample images. |
 | `samples/` | `tiny.png` (smoke), `demo.png` (single column), `two-column.png` (REQ-1 fixture). |

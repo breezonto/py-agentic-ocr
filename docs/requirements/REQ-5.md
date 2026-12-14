@@ -106,3 +106,33 @@ border-aware proposals or a tuned detector; the SAM refiner is orthogonal.
 
 done on `fzb/segmentation` (v0.3.0 + segmentation extra); `main` keeps Tier 2 as
 default. Experiment artifacts: `outputs/experiments/tier2-vs-tier3/`.
+
+## Full-corpus validation (245 pages)
+
+Both volumes were processed end-to-end (branch `fzb/segmentation`, commit
+`29fef50`):
+
+| Method | Pictures | Pages w/ pics | Runtime | Invalid outputs |
+|---|---|---|---|---|
+| Tier 2 | 287 | 68 / 245 | 2:30 | 0 |
+| Hybrid | 287 | 68 / 245 | 3:10 | 0 |
+| Grounding DINO | 397 | 170 / 245 | 4:10 | 0 |
+
+- **Integrity:** 0 errors over 245 pages; every hybrid mask exists, matches the
+  crop, and its alpha equals the mask; all outputs validate against the schema.
+- **Masks:** 287/287 accepted, 0 fallbacks; mean SAM score 0.964 (min 0.628).
+- **Crops:** mean page-background pixels 20.6 % → 15.1 % (−27 % relative);
+  mean transparency 12.3 %; mean mask fill 87.7 %.
+- **Consistency:** Tier 2 and hybrid have identical picture counts and boxes on
+  every page (0 mismatches).
+- **Recall gap:** Grounding DINO finds pictures on 104 pages where the layout
+  detector finds none; a six-page audit (comic-panel and poster pages) found
+  genuine illustrations on all six. The hybrid cannot fix this because it only
+  refines existing proposals.
+
+Full report and per-page data: `outputs/experiments/full/report/`
+(`FINAL_REPORT.md`, `pages.csv`, `summary.json`, contact sheets).
+
+Next step: union the layout and grounding proposals, deduplicate, and feed them
+into the existing SAM 2 refiner; label ~30 stratified pages to measure real
+precision/recall.
