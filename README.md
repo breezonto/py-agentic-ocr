@@ -230,9 +230,15 @@ integration is not implemented.
 
 Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
 (render fallback), `--min-confidence 0.5`, `--det-limit-side-len 1280`,
-`--pictures none|layout`, `--picture-model PP-DocLayout_plus-L`,
+`--pictures none|layout|sam2|grounding`, `--picture-model PP-DocLayout_plus-L`,
 `--picture-min-score 0.3`, `--picture-min-area 0.02`, `--picture-max-area 0.60`,
 `--device`, `--no-fallback`, `--json`, `-q`.
+
+**Experimental on `fzb/segmentation`:** `--pictures sam2` (SAM 2.1 tiny
+automatic masks) and `--pictures grounding` (Grounding DINO tiny zero-shot
+boxes) are comparison backends. They require manual installation (see
+[REQ-4](docs/requirements/REQ-4.md)) and are slower; Tier 2 (`layout`) remains
+the recommended default.
 
 `--pictures layout` extracts shapes like:
 
@@ -333,3 +339,4 @@ so it can run in a fresh environment. See
 | [docs/requirements/REQ-1.md](docs/requirements/REQ-1.md) | multi-column reading order: `--layout` design, thresholds, limitations |
 | [docs/requirements/REQ-2.md](docs/requirements/REQ-2.md) | artbook card model, album mode, PureRef integration plan |
 | [docs/requirements/REQ-3.md](docs/requirements/REQ-3.md) | sub-picture extraction (Tier 2 layout detector): filters, association, limits |
+| [docs/requirements/REQ-4.md](docs/requirements/REQ-4.md) | Tier 3 experiment (SAM 2 / Grounding DINO): metrics, findings, recommendation |

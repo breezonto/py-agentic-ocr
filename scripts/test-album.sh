@@ -25,7 +25,13 @@ PY
 
 "$POCR" album "$WORK/test.pdf" --out "$WORK/out" --lang en --min-confidence 0.3 -q
 
-uv run --with jsonschema python - "$WORK/out" "$PWD/schema/card-model.schema.json" <<'PY'
+if .venv/bin/python -c "import jsonschema" 2>/dev/null; then
+    PYTHON=(.venv/bin/python)
+else
+    PYTHON=(uv run --no-sync --with jsonschema python)
+fi
+
+"${PYTHON[@]}" - "$WORK/out" "$PWD/schema/card-model.schema.json" <<'PY'
 import json
 import pathlib
 import sys

@@ -229,7 +229,7 @@ card is still the parent; existing fields are unchanged.
 | Field | Type | Description |
 |---|---|---|
 | `id` | string `^p[0-9]{4,}-[0-9]{2,}$` | Parent card id + two-digit picture ordinal (`p0042-01`). |
-| `label` | string | Detector label (`image` for PP-DocLayout). |
+| `label` | string | Detector label: `image` (PP-DocLayout), `sam2` (SAM 2 masks), or a grounding phrase such as `manga cover`. |
 | `score` | number 0–1 | Detector confidence. |
 | `bbox_px` | `[x0, y0, x1, y1]` | Crop rectangle in page-image pixels. |
 | `anchor` | `[x, y]` 0–1 | Normalised picture centre, for canvas placement. |

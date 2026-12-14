@@ -39,7 +39,11 @@ from .engine import (
     project_root,
     write_outputs,
 )
-from .pictures import LayoutPictureDetector
+from .pictures import (
+    GroundingDinoPictureDetector,
+    LayoutPictureDetector,
+    Sam2PictureDetector,
+)
 
 SCHEMA_VERSION = 1
 COMMANDS = {"run", "album", "info", "warmup", "version"}
@@ -268,6 +272,43 @@ def cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def _make_picture_detector(args: argparse.Namespace, device: str) -> object | None:
+    if args.pictures == "none":
+        return None
+    if not args.quiet:
+        _eprint(f"pocr album: initialising picture detector ({args.pictures}) ...")
+    accelerator = "cuda" if device.startswith("gpu") else "cpu"
+    if args.pictures == "layout":
+        return LayoutPictureDetector(
+            model_name=args.picture_model,
+            device=device,
+            quiet=args.quiet,
+        )
+    if args.pictures == "sam2":
+        checkpoint = args.sam2_checkpoint or str(
+            models_dir() / "sam2" / "sam2.1_hiera_tiny.pt"
+        )
+        if not Path(checkpoint).is_file():
+            raise InputError(
+                f"SAM 2 checkpoint not found: {checkpoint} "
+                "(download sam2.1_hiera_tiny.pt into models/sam2/)"
+            )
+        return Sam2PictureDetector(
+            checkpoint=checkpoint,
+            config=args.sam2_config,
+            device=accelerator,
+            points_per_side=args.sam2_points,
+            quiet=args.quiet,
+        )
+    return GroundingDinoPictureDetector(
+        model_id=args.grounding_model,
+        prompt=args.grounding_prompt,
+        threshold=args.grounding_threshold,
+        device=accelerator,
+        quiet=args.quiet,
+    )
+
+
 def cmd_album(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     try:
@@ -293,15 +334,7 @@ def cmd_album(args: argparse.Namespace) -> int:
             det_limit_side_len=args.det_limit_side_len,
         ).load()
 
-        detector = None
-        if args.pictures != "none":
-            if not args.quiet:
-                _eprint(f"pocr album: initialising picture detector ({args.picture_model}) ...")
-            detector = LayoutPictureDetector(
-                model_name=args.picture_model,
-                device=engine.device,
-                quiet=args.quiet,
-            )
+        detector = _make_picture_detector(args, engine.device)
 
         summaries = []
         used: set[str] = set()
@@ -494,9 +527,10 @@ def build_parser() -> argparse.ArgumentParser:
                        help="only process the first N pages (testing)")
     album.add_argument("--min-confidence", type=float, default=0.5,
                        help="drop OCR lines below this score (default: 0.5)")
-    album.add_argument("--pictures", default="none", choices=["none", "layout"],
-                       help="extract sub-pictures per page: none (default) or layout "
-                            "(PaddleOCR PP-DocLayout regions)")
+    album.add_argument("--pictures", default="none",
+                       choices=["none", "layout", "sam2", "grounding"],
+                       help="extract sub-pictures per page: none (default), layout "
+                            "(PP-DocLayout), sam2 (SAM 2 masks), grounding (Grounding DINO)")
     album.add_argument("--picture-model", default="PP-DocLayout_plus-L",
                        help="layout model used by --pictures layout")
     album.add_argument("--picture-min-score", type=float, default=0.3,
@@ -505,6 +539,18 @@ def build_parser() -> argparse.ArgumentParser:
                        help="drop picture boxes smaller than this page fraction (default: 0.02)")
     album.add_argument("--picture-max-area", type=float, default=0.60,
                        help="drop picture boxes larger than this page fraction (default: 0.60)")
+    album.add_argument("--sam2-checkpoint", default=None,
+                       help="SAM 2 checkpoint (default: models/sam2/sam2.1_hiera_tiny.pt)")
+    album.add_argument("--sam2-config", default="configs/sam2.1/sam2.1_hiera_t.yaml",
+                       help="SAM 2 model config")
+    album.add_argument("--sam2-points", type=int, default=64,
+                       help="SAM 2 automatic-mask grid points per side (default: 64)")
+    album.add_argument("--grounding-model", default="IDEA-Research/grounding-dino-tiny",
+                       help="Grounding DINO model id")
+    album.add_argument("--grounding-prompt", default="manga cover. illustration.",
+                       help="Grounding DINO text prompt")
+    album.add_argument("--grounding-threshold", type=float, default=0.2,
+                       help="Grounding DINO box threshold")
     album.add_argument("--det-limit-side-len", type=int, default=1280,
                        help="text detector long-side limit (default: 1280, native scan size)")
     album.add_argument("--device", default="auto", choices=["auto", "gpu", "gpu:0", "cpu"])

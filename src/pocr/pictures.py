@@ -14,9 +14,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Protocol, Sequence
 
 PICTURE_LABELS = {"image", "figure"}
+
+
+class PictureDetector(Protocol):
+    """A backend that proposes picture rectangles for one page image."""
+
+    def detect(self, image_path: Path) -> list["PictureRegion"]: ...
 
 
 @dataclass
@@ -61,6 +67,7 @@ def filter_regions(
     raw: Iterable[PictureRegion],
     page_width: int,
     page_height: int,
+    allowed_labels: set[str] | None = PICTURE_LABELS,
     min_area: float = 0.02,
     max_area: float = 0.60,
     min_score: float = 0.3,
@@ -77,7 +84,7 @@ def filter_regions(
     page_area = float(page_width * page_height)
     kept: list[PictureRegion] = []
     for region in raw:
-        if region.label.lower() not in PICTURE_LABELS:
+        if allowed_labels is not None and region.label.lower() not in allowed_labels:
             continue
         area_ratio = region.area / page_area if page_area else 0.0
         if not (min_area <= area_ratio <= max_area):
@@ -167,6 +174,8 @@ def _parse_layout_result(result: Any) -> list[PictureRegion]:
 class LayoutPictureDetector:
     """Tier 2 picture proposals from PaddleOCR's document layout model."""
 
+    allowed_labels: set[str] | None = PICTURE_LABELS
+
     def __init__(
         self,
         model_name: str = "PP-DocLayout_plus-L",
@@ -195,3 +204,157 @@ class LayoutPictureDetector:
         for result in results:
             regions.extend(_parse_layout_result(result))
         return regions
+
+
+class Sam2PictureDetector:
+    """Tier 3a: class-agnostic SAM 2 masks, filtered into panel-like rectangles."""
+
+    allowed_labels: set[str] | None = None
+
+    def __init__(
+        self,
+        checkpoint: str | Path,
+        config: str = "configs/sam2.1/sam2.1_hiera_t.yaml",
+        device: str = "cuda",
+        points_per_side: int = 64,
+        quiet: bool = False,
+    ) -> None:
+        import logging
+
+        import torch
+        from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
+        from sam2.build_sam import build_sam2
+
+        if quiet:
+            for noisy in ("sam2", "httpx", "huggingface_hub", "urllib3"):
+                logging.getLogger(noisy).setLevel(logging.ERROR)
+        self._torch = torch
+        self.device = device
+        self.model = build_sam2(config, str(checkpoint), device=device)
+        self.generator = SAM2AutomaticMaskGenerator(
+            self.model,
+            points_per_side=points_per_side,
+            pred_iou_thresh=0.8,
+            stability_score_thresh=0.85,
+            box_nms_thresh=0.7,
+            crop_n_layers=0,
+        )
+
+    def detect(self, image_path: Path) -> list[PictureRegion]:
+        import numpy as np
+        from PIL import Image
+
+        image = np.array(Image.open(image_path).convert("RGB"))
+        height, width = image.shape[:2]
+        masks = self.generator.generate(image)
+
+        candidates: list[tuple[float, dict[str, Any]]] = []
+        for mask in masks:
+            x, y, w, h = (float(value) for value in mask["bbox"])
+            area = float(mask["area"])
+            ratio = area / (width * height)
+            rectangularity = area / max(1.0, w * h)
+            if not (0.02 <= ratio <= 0.60):
+                continue
+            if w < 40 or h < 40 or rectangularity < 0.60:
+                continue
+            candidates.append((area, mask))
+
+        # Panels are large; keep the largest mask in each overlapping cluster so
+        # sub-object masks (faces, lettering) do not win over the panel.
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        kept: list[tuple[float, dict[str, Any]]] = []
+        for area, mask in candidates:
+            box = _mask_box(mask)
+            if any(_contains_or_overlaps(box, _mask_box(other), area, other_area)
+                   for other_area, other in kept):
+                continue
+            kept.append((area, mask))
+
+        regions: list[PictureRegion] = []
+        for _, mask in kept:
+            box = _mask_box(mask)
+            score = 0.5 * float(mask["predicted_iou"]) + 0.5 * float(mask["stability_score"])
+            regions.append(PictureRegion(bbox=box, score=score, label="sam2"))
+        return regions
+
+
+class GroundingDinoPictureDetector:
+    """Tier 3b: zero-shot grounding boxes (optionally mask-refined later)."""
+
+    allowed_labels: set[str] | None = None
+
+    def __init__(
+        self,
+        model_id: str = "IDEA-Research/grounding-dino-tiny",
+        prompt: str = "manga cover. illustration.",
+        threshold: float = 0.2,
+        device: str = "cuda",
+        quiet: bool = False,
+    ) -> None:
+        import logging
+
+        import torch
+        from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+
+        if quiet:
+            for noisy in ("transformers", "httpx", "huggingface_hub", "urllib3"):
+                logging.getLogger(noisy).setLevel(logging.ERROR)
+        self._torch = torch
+        self.device = device
+        self.prompt = prompt
+        self.threshold = threshold
+        self.processor = AutoProcessor.from_pretrained(model_id)
+        self.model = AutoModelForZeroShotObjectDetection.from_pretrained(model_id).to(device).eval()
+
+    def detect(self, image_path: Path) -> list[PictureRegion]:
+        from PIL import Image
+
+        image = Image.open(image_path).convert("RGB")
+        inputs = self.processor(images=image, text=self.prompt, return_tensors="pt").to(self.device)
+        with self._torch.no_grad():
+            outputs = self.model(**inputs)
+        results = self.processor.post_process_grounded_object_detection(
+            outputs,
+            inputs.input_ids,
+            threshold=self.threshold,
+            text_threshold=self.threshold,
+            target_sizes=[image.size[::-1]],
+        )[0]
+        labels = results.get("text_labels") or results.get("labels") or []
+        regions: list[PictureRegion] = []
+        for index, (score, box) in enumerate(zip(results["scores"], results["boxes"])):
+            coords = [float(value) for value in box]
+            label = str(labels[index]) if index < len(labels) else "object"
+            regions.append(
+                PictureRegion(
+                    bbox=(coords[0], coords[1], coords[2], coords[3]),
+                    score=float(score),
+                    label=label,
+                )
+            )
+        return regions
+
+
+def _mask_box(mask: dict[str, Any]) -> tuple[float, float, float, float]:
+    x, y, w, h = (float(value) for value in mask["bbox"])
+    return x, y, x + w, y + h
+
+
+def _contains_or_overlaps(
+    box: tuple[float, float, float, float],
+    other: tuple[float, float, float, float],
+    area: float,
+    other_area: float,
+) -> bool:
+    x0 = max(box[0], other[0])
+    y0 = max(box[1], other[1])
+    x1 = min(box[2], other[2])
+    y1 = min(box[3], other[3])
+    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if inter <= 0:
+        return False
+    union = area + other_area - inter
+    if union > 0 and inter / union > 0.5:
+        return True
+    return inter / max(1.0, min(area, other_area)) > 0.8

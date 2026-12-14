@@ -12,6 +12,15 @@ dependencies = [
 [project.scripts]
 pocr = "pocr.cli:main"
 
+[project.optional-dependencies]
+segmentation = [
+    "torch==2.7.1",
+    "torchvision==0.22.1",
+    "sam2==1.1.0",
+    "transformers>=4.56",
+    "jsonschema>=4.23",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -24,5 +33,17 @@ name = "paddle-cu126"
 url = "https://www.paddlepaddle.org.cn/packages/stable/cu126/"
 explicit = true
 
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
 [tool.uv.sources]
 paddlepaddle-gpu = { index = "paddle-cu126" }
+torch = { index = "pytorch-cu126" }
+torchvision = { index = "pytorch-cu126" }
+
+[tool.uv]
+# Experimental segmentation stack (torch 2.14) needs the newer NCCL; Paddle's
+# lock otherwise forces 2.25.1 and torch fails with `ncclCommGrow`. Branch-only.
+override-dependencies = ["nvidia-nccl-cu12==2.29.3"]

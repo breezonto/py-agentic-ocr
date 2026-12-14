@@ -38,11 +38,7 @@ from PIL import Image
 
 from . import __version__
 from .engine import OcrEngine, _line_span, _order_reading_order
-from .pictures import (
-    LayoutPictureDetector,
-    assign_text_blocks,
-    filter_regions,
-)
+from .pictures import PictureDetector, assign_text_blocks, filter_regions
 
 CARDS_SCHEMA_VERSION = 1
 
@@ -200,7 +196,7 @@ def process_album(
     dpi: float = 200.0,
     limit: int | None = None,
     min_confidence: float = 0.5,
-    detector: LayoutPictureDetector | None = None,
+    detector: PictureDetector | None = None,
     picture_min_area: float = 0.02,
     picture_max_area: float = 0.60,
     picture_min_score: float = 0.3,
@@ -247,6 +243,7 @@ def process_album(
                     proposals,
                     image_width,
                     image_height,
+                    allowed_labels=getattr(detector, "allowed_labels", None),
                     min_area=picture_min_area,
                     max_area=picture_max_area,
                     min_score=picture_min_score,
