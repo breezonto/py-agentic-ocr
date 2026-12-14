@@ -206,7 +206,7 @@ a caption, a heading, a column of vertical Japanese, etc.
 | `neighbors.prev` | string \| null | Previous card id; `null` on the first card. |
 | `neighbors.next` | string \| null | Next card id; `null` on the last card. |
 
-### 4.6 `pictures[]` (optional, `--pictures layout`)
+### 4.6 `pictures[]` (optional, `--pictures layout|layout+sam2`)
 
 Picture-heavy pages can contain several isolated illustrations. With
 `pocr album --pictures layout`, the page card gains a `pictures` array: one
@@ -218,6 +218,7 @@ card is still the parent; existing fields are unchanged.
   "id": "p0042-01",
   "label": "image",
   "score": 0.71,
+  "mode": "layout",
   "bbox_px": [95, 558, 435, 1022],
   "anchor": [0.207, 0.4984],
   "image": "images/0042-01.jpg",
@@ -231,15 +232,26 @@ card is still the parent; existing fields are unchanged.
 | `id` | string `^p[0-9]{4,}-[0-9]{2,}$` | Parent card id + two-digit picture ordinal (`p0042-01`). |
 | `label` | string | Detector label: `image` (PP-DocLayout), `sam2` (SAM 2 masks), or a grounding phrase such as `manga cover`. |
 | `score` | number 0–1 | Detector confidence. |
+| `mode` | `layout` \| `sam2` | `layout` = rectangular crop; `sam2` = layout box refined by a SAM 2 mask. |
 | `bbox_px` | `[x0, y0, x1, y1]` | Crop rectangle in page-image pixels. |
 | `anchor` | `[x, y]` 0–1 | Normalised picture centre, for canvas placement. |
-| `image` | string | Cropped image path relative to the album directory. |
+| `image` | string | Cropped image path relative to the album directory. For `sam2` this is an RGBA PNG with the mask as alpha. |
+| `mask` | string (optional) | Grayscale mask PNG (`sam2` only); white = picture. |
+| `sam_score` | number 0–1 (optional) | SAM 2 mask-quality score (`sam2` only). |
 | `text` | string | Text blocks assigned to this picture (blank-line joined). |
 | `text_block_ids` | string[] | Ids of the assigned `text_blocks[]` entries. |
 
 Assignment is geometric: a text block belongs to the picture containing its
 centre, otherwise to the nearest picture edge within 10 % of the page diagonal.
 Blocks that match no picture remain page-level and are listed on the card only.
+
+With `--pictures layout+sam2`, the layout box is used as a SAM 2 box prompt and
+the mask is clipped to that box. `bbox_px` therefore stays the layout proposal
+(detection geometry and anchors are unchanged), while `image` is transparent
+outside the mask. If the mask score is below `--hybrid-mask-min-score` or the
+mask covers less than 15 % of the box, the card falls back to `mode: "layout"`
+with an opaque JPEG. The `sam2` mask is not a new proposal: a picture the layout
+detector missed cannot be recovered by the refiner.
 
 ---
 
@@ -334,6 +346,11 @@ schema encodes most of them.
     normalised centre (4 decimals).
 16. `pictures[].image` exists on disk and is the crop of `bbox_px` from the
     page image.
+17. When `pictures[].mode == "sam2"`, `mask` and `sam_score` are present, the
+    mask file exists with the same pixel dimensions as `image`/`bbox_px`, and
+    the image alpha equals the mask.
+18. `pictures[].mode` is absent only for legacy outputs; new album runs always
+    set it.
 
 Uniqueness of ids is not expressible in JSON Schema; it holds because ids are
 derived from page numbers and pages are processed once.
@@ -382,6 +399,7 @@ ranges.
 | `text` | Blocks joined with a blank line. |
 | `neighbors` | Second pass after all cards exist. |
 | `pictures[]` | `LayoutPictureDetector` proposes regions, `filter_regions()` drops small/large/low-score/overlapping boxes, `assign_text_blocks()` attaches captions, and crops are saved as `images/<page>-NN.jpg`. |
+| `pictures[].mode/mask/sam_score` | With `layout+sam2`, `HybridPictureDetector.refine()` prompts SAM 2 with each box, clips the mask, and the album saves an RGBA PNG + mask sidecar; rejected masks keep the rectangle. |
 
 ---
 
@@ -485,6 +503,7 @@ Any of these can be added alongside v1 fields and documented here.
 
 - [REQ-2 — artbook card model and album mode](requirements/REQ-2.md)
 - [REQ-3 — sub-picture extraction (Tier 2 layout detector)](requirements/REQ-3.md)
+- [REQ-5 — layout+sam2 hybrid crops](requirements/REQ-5.md)
 - [ARCHITECTURE — album pipeline](ARCHITECTURE.md#album-mode-artbooks)
 - [README — album mode](../README.md#album-mode-artbooks)
 - [schema/card-model.schema.json](../schema/card-model.schema.json)

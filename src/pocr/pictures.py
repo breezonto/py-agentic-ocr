@@ -1,4 +1,4 @@
-"""Picture-region detection for album cards (Tier 2: PaddleOCR layout model).
+"""Picture-region detection for album cards.
 
 The OCR pipeline finds text; this module finds *pictures* so a page card can
 carry cropped sub-pictures (`pictures[]`) with their own captions.
@@ -8,6 +8,11 @@ PP-DocLayout detector proposes `image`/`figure` regions. It is cheap, runs on
 the same GPU/pipeline family as OCR, and is useful as a semantic prior, but it
 is not an instance segmentation model — dense collages can be missed or merged.
 The filtering here removes the most common failure mode (a page-spanning box).
+
+The hybrid backend keeps the layout proposals (so recall/locality do not
+change) and asks SAM 2 for a mask inside each box. A mask is accepted only when
+its score and fill ratio look sane; otherwise the card keeps the rectangular
+layout crop.
 """
 
 from __future__ import annotations
@@ -32,6 +37,9 @@ class PictureRegion:
     bbox: tuple[float, float, float, float]
     score: float
     label: str
+    mask: Any = None
+    mask_score: float | None = None
+    mask_bbox: tuple[float, float, float, float] | None = None
 
     @property
     def width(self) -> float:
@@ -334,6 +342,84 @@ class GroundingDinoPictureDetector:
                 )
             )
         return regions
+
+
+class HybridPictureDetector:
+    """Tier 2 proposals refined by SAM 2 box-prompted masks.
+
+    Layout supplies *where* (and therefore recall/locality identical to Tier 2);
+    SAM supplies pixel-accurate boundaries inside each accepted box. Rejected or
+    failed masks fall back to the rectangular layout crop, so every proposal is
+    still usable.
+    """
+
+    allowed_labels: set[str] | None = PICTURE_LABELS
+
+    def __init__(
+        self,
+        checkpoint: str | Path,
+        config: str = "configs/sam2.1/sam2.1_hiera_t.yaml",
+        device: str = "cuda",
+        layout_device: str = "gpu:0",
+        min_mask_score: float = 0.5,
+        quiet: bool = False,
+    ) -> None:
+        import logging
+
+        from sam2.build_sam import build_sam2
+        from sam2.sam2_image_predictor import SAM2ImagePredictor
+
+        if quiet:
+            for noisy in ("sam2", "httpx", "huggingface_hub", "urllib3"):
+                logging.getLogger(noisy).setLevel(logging.ERROR)
+        self.layout = LayoutPictureDetector(device=layout_device, quiet=quiet)
+        self.model = build_sam2(config, str(checkpoint), device=device)
+        self.predictor = SAM2ImagePredictor(self.model)
+        self.min_mask_score = min_mask_score
+
+    def detect(self, image_path: Path) -> list[PictureRegion]:
+        return self.layout.detect(image_path)
+
+    def refine(
+        self,
+        image_path: Path,
+        regions: list[PictureRegion],
+    ) -> list[PictureRegion]:
+        import numpy as np
+        from PIL import Image
+
+        if not regions:
+            return regions
+        image = np.array(Image.open(image_path).convert("RGB"))
+        height, width = image.shape[:2]
+        self.predictor.set_image(image)
+        refined: list[PictureRegion] = []
+        for region in regions:
+            x0, y0, x1, y1 = region.bbox
+            box = np.array([x0, y0, x1, y1], dtype=np.float32)
+            masks, scores, _ = self.predictor.predict(box=box, multimask_output=False)
+            mask = np.asarray(masks).reshape(-1, height, width)[0].astype(bool)
+            score = float(np.asarray(scores).reshape(-1)[0])
+            x0i, y0i = max(0, int(x0)), max(0, int(y0))
+            x1i, y1i = min(width, int(round(x1))), min(height, int(round(y1)))
+            inside = mask[y0i:y1i, x0i:x1i]
+            fill = float(inside.sum()) / max(1.0, float((x1i - x0i) * (y1i - y0i)))
+            # Refuse only clearly degenerate masks; the crop stays inside the
+            # layout box either way, so the card geometry is unchanged.
+            if score < self.min_mask_score or not (0.15 <= fill <= 1.25):
+                refined.append(region)
+                continue
+            refined.append(
+                PictureRegion(
+                    bbox=region.bbox,
+                    score=region.score,
+                    label=region.label,
+                    mask=mask,
+                    mask_score=score,
+                    mask_bbox=region.bbox,
+                )
+            )
+        return refined
 
 
 def _mask_box(mask: dict[str, Any]) -> tuple[float, float, float, float]:

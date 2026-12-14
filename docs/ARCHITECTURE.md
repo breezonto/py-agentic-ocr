@@ -207,6 +207,13 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
   attaches captions by containment or nearest-edge distance. This is a
   document layout model, not instance segmentation: dense collages can be
   merged or missed. See [REQ-3](requirements/REQ-3.md).
+- **Hybrid crops (`--pictures layout+sam2`)** — the same layout proposals are
+  passed to `SAM2ImagePredictor` as box prompts (one image embedding, one prompt
+  per box). The mask is clipped to the box, saved as RGBA PNG + mask sidecar,
+  and falls back to the rectangular crop when `sam_score` or mask coverage is
+  too low. Detection geometry stays the layout box, so recall is proposal-bound:
+  SAM refines boundaries, it does not find missed panels. See
+  [REQ-5](requirements/REQ-5.md).
 - **Text blocks** — OCR lines are merged by proximity: stacked lines when the
   vertical gap ≤ 1.5 × median line height and they overlap horizontally;
   side-by-side lines when the horizontal gap meets the same threshold with

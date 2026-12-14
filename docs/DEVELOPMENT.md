@@ -21,6 +21,7 @@
 | `src/pocr/__init__.py` | `__version__`. |
 | `scripts/smoke.sh` | Contract test; the only test suite today. |
 | `scripts/test-album.sh` | Album-mode contract test on a generated two-page PDF. |
+| `scripts/compare-pictures.py` | Scores picture backends against labelled boxes (IoU/P/R/F1), draws overlays and writes `metrics.json`. |
 | `schema/card-model.schema.json` | Machine-readable JSON Schema for `cards.json` (draft 2020-12); validated by `test-album.sh`. |
 | `scripts/make-samples.py` | Regenerates the committed sample images. |
 | `samples/` | `tiny.png` (smoke), `demo.png` (single column), `two-column.png` (REQ-1 fixture). |
@@ -136,6 +137,9 @@ two-column assertion once REQ-1 lands.
 10. `pocr album <page>.pdf --pictures layout --out /tmp/pics` extracts
     sub-pictures: `cards.json` has `pictures[]` with crops, scores, anchors, and
     `text_block_ids`; `album.md` lists each crop with its captions.
+11. `uv run --extra segmentation pocr album <page>.pdf --pictures layout+sam2`
+    adds alpha crops (`mode: "sam2"`, `mask`, `sam_score`) and falls back to
+    `mode: "layout"` when `--hybrid-mask-min-score` is raised (e.g. 0.99).
 
 ### Layout regression checks
 

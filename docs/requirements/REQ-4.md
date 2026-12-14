@@ -66,9 +66,10 @@ SAM 2 give 0, Grounding DINO 1 (whole text column mistaken for a cover).
 
 - Keep Tier 2 as the shipped default (`main`), with the documented caveat that
   crops are approximate.
-- Follow-up (next branch/iteration): `--pictures layout+sam2` hybrid using
-  layout boxes as SAM 2 prompts, saving mask/alpha crops and the prompt box for
-  traceability. Validate on 20–30 labelled pages before changing defaults.
+- Follow-up **implemented in [REQ-5](REQ-5.md)**: `--pictures layout+sam2` uses
+  layout boxes as SAM 2 prompts and saves alpha/mask crops. On p130 it keeps
+  Tier 2 detection metrics, refines 6/6 crops (~9 % background removed), runs in
+  ~12 s, and leaves the missing-panel recall gap to better proposals.
 - Keep the Grounding DINO backend experimental, not default.
 
 ## Reproduce

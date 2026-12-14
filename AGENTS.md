@@ -13,6 +13,7 @@ pocr FILE_OR_DIR... [--json|--format jsonl] [--out DIR] [--min-confidence X]
 pocr paper.pdf --layout auto     # column-major order for two-column pages
 pocr album book.pdf --out DIR    # artbooks: cards.json + album.md + images/
 pocr album book.pdf --out DIR --pictures layout   # + cropped sub-pictures
+pocr album book.pdf --out DIR --pictures layout+sam2   # + SAM 2 alpha crops (branch)
 pocr info --json        # GPU, versions, model cache
 pocr warmup             # fetch models + GPU probe
 ```
@@ -23,6 +24,9 @@ pocr warmup             # fetch models + GPU probe
 - Album sub-pictures (`--pictures layout`) are optimistic: the layout detector
   is document-oriented and can merge or miss panels. Check `pictures[]` before
   trusting crops; captions are attached via `text_block_ids`.
+- On `fzb/segmentation`, `--pictures layout+sam2` refines each layout box with
+  SAM 2 (alpha PNG + `mask`/`sam_score`); it does not improve recall. Requires
+  `uv sync --extra segmentation`.
 - Lines are sorted geometrically by default, so two-column pages interleave.
   Pass `--layout auto` (or `columns`) for papers/reports; the page's `layout`
   metadata says whether a split was applied. Mixed layouts (title pages,

@@ -173,6 +173,10 @@
         },
         "label": { "type": "string", "description": "Detector label (image/figure)." },
         "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "mode": {
+          "enum": ["layout", "sam2"],
+          "description": "Crop refinement: layout = rectangular, sam2 = layout box refined by a SAM 2 mask."
+        },
         "bbox_px": {
           "allOf": [{ "$ref": "#/$defs/box4" }],
           "description": "Crop rectangle in page-image pixels."
@@ -189,6 +193,8 @@
           "maxItems": 2
         },
         "image": { "type": "string", "description": "Cropped image path, relative to the album directory." },
+        "mask": { "type": "string", "description": "Optional PNG mask for sam2 crops (white = picture)." },
+        "sam_score": { "type": "number", "minimum": 0, "maximum": 1, "description": "SAM 2 mask quality score." },
         "text": { "type": "string", "description": "Captions/blocks assigned to this picture, joined by blank lines." },
         "text_block_ids": {
           "type": "array",

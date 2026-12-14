@@ -41,6 +41,7 @@ from .engine import (
 )
 from .pictures import (
     GroundingDinoPictureDetector,
+    HybridPictureDetector,
     LayoutPictureDetector,
     Sam2PictureDetector,
 )
@@ -284,7 +285,7 @@ def _make_picture_detector(args: argparse.Namespace, device: str) -> object | No
             device=device,
             quiet=args.quiet,
         )
-    if args.pictures == "sam2":
+    if args.pictures in ("sam2", "layout+sam2"):
         checkpoint = args.sam2_checkpoint or str(
             models_dir() / "sam2" / "sam2.1_hiera_tiny.pt"
         )
@@ -292,6 +293,15 @@ def _make_picture_detector(args: argparse.Namespace, device: str) -> object | No
             raise InputError(
                 f"SAM 2 checkpoint not found: {checkpoint} "
                 "(download sam2.1_hiera_tiny.pt into models/sam2/)"
+            )
+        if args.pictures == "layout+sam2":
+            return HybridPictureDetector(
+                checkpoint=checkpoint,
+                config=args.sam2_config,
+                device=accelerator,
+                layout_device=device,
+                min_mask_score=args.hybrid_mask_min_score,
+                quiet=args.quiet,
             )
         return Sam2PictureDetector(
             checkpoint=checkpoint,
@@ -528,9 +538,10 @@ def build_parser() -> argparse.ArgumentParser:
     album.add_argument("--min-confidence", type=float, default=0.5,
                        help="drop OCR lines below this score (default: 0.5)")
     album.add_argument("--pictures", default="none",
-                       choices=["none", "layout", "sam2", "grounding"],
+                       choices=["none", "layout", "layout+sam2", "sam2", "grounding"],
                        help="extract sub-pictures per page: none (default), layout "
-                            "(PP-DocLayout), sam2 (SAM 2 masks), grounding (Grounding DINO)")
+                            "(PP-DocLayout), layout+sam2 (layout boxes + SAM 2 masks), "
+                            "sam2 (automatic masks), grounding (Grounding DINO)")
     album.add_argument("--picture-model", default="PP-DocLayout_plus-L",
                        help="layout model used by --pictures layout")
     album.add_argument("--picture-min-score", type=float, default=0.3,
@@ -545,6 +556,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="SAM 2 model config")
     album.add_argument("--sam2-points", type=int, default=64,
                        help="SAM 2 automatic-mask grid points per side (default: 64)")
+    album.add_argument("--hybrid-mask-min-score", type=float, default=0.5,
+                       help="minimum SAM 2 mask score for layout+sam2 refinement (default: 0.5)")
     album.add_argument("--grounding-model", default="IDEA-Research/grounding-dino-tiny",
                        help="Grounding DINO model id")
     album.add_argument("--grounding-prompt", default="manga cover. illustration.",

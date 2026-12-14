@@ -197,6 +197,10 @@ How it works:
   `images/<page>-NN.jpg` files, and attaches nearby text blocks to each crop via
   `pictures[]` (`text_block_ids`). Off by default; it is a document layout model,
   so dense collages can be merged or missed.
+- **Hybrid crops (opt-in, branch)** — `--pictures layout+sam2` keeps those
+  proposals but refines each with a SAM 2 box prompt, saving an alpha PNG crop
+  (`mode: "sam2"`, `mask`, `sam_score`) and falling back to the rectangle when
+  the mask is weak. Detection is unchanged; only crop pixels improve.
 
 Abridged `cards.json`:
 
@@ -230,22 +234,24 @@ integration is not implemented.
 
 Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
 (render fallback), `--min-confidence 0.5`, `--det-limit-side-len 1280`,
-`--pictures none|layout|sam2|grounding`, `--picture-model PP-DocLayout_plus-L`,
+`--pictures none|layout|layout+sam2|sam2|grounding`, `--picture-model PP-DocLayout_plus-L`,
 `--picture-min-score 0.3`, `--picture-min-area 0.02`, `--picture-max-area 0.60`,
-`--device`, `--no-fallback`, `--json`, `-q`.
+`--hybrid-mask-min-score 0.5`, `--device`, `--no-fallback`, `--json`, `-q`.
 
-**Experimental on `fzb/segmentation`:** `--pictures sam2` (SAM 2.1 tiny
-automatic masks) and `--pictures grounding` (Grounding DINO tiny zero-shot
-boxes) are comparison backends. They require manual installation (see
-[REQ-4](docs/requirements/REQ-4.md)) and are slower; Tier 2 (`layout`) remains
-the recommended default.
+**Experimental on `fzb/segmentation`:** `--pictures layout+sam2` (hybrid,
+recommended when masks/alpha crops matter), `--pictures sam2` (automatic masks)
+and `--pictures grounding` (Grounding DINO zero-shot boxes) require the
+`segmentation` extra: `uv sync --extra segmentation`. Tier 2 (`layout`) remains
+the fast default; see [REQ-4](docs/requirements/REQ-4.md) and
+[REQ-5](docs/requirements/REQ-5.md).
 
 `--pictures layout` extracts shapes like:
 
 ```json
-{"id": "p0130-02", "label": "image", "score": 0.54,
+{"id": "p0130-02", "label": "image", "score": 0.54, "mode": "sam2",
  "bbox_px": [85, 558, 420, 1027], "anchor": [0.197, 0.5],
- "image": "images/0130-02.jpg", "text": "第51回 …", "text_block_ids": ["b03"]}
+ "image": "images/0130-02.png", "mask": "images/0130-02-mask.png",
+ "sam_score": 0.92, "text": "第51回 …", "text_block_ids": ["b03"]}
 ```
 
 ## Performance (measured)
@@ -323,8 +329,8 @@ so it can run in a fresh environment. See
 - **Album cards are page-level by default.** `--pictures layout` adds cropped
   sub-pictures, but the detector is document-oriented: on dense collages it can
   merge or miss panels (a 7-panel test page yielded 5 full + 1 partial crops).
-  Picture segmentation models are the Tier 3 experiment; text printed inside
-  artwork remains visible in the image and repeated as OCR text.
+  `layout+sam2` refines the mask inside each box but cannot recover a missed
+  panel; text printed inside artwork remains visible and repeated as OCR text.
 - The upstream `paddleocr` binary also exists in `.venv/bin/paddleocr`
   (`doc2md` for Office documents, `api` for the cloud service).
 
@@ -340,3 +346,4 @@ so it can run in a fresh environment. See
 | [docs/requirements/REQ-2.md](docs/requirements/REQ-2.md) | artbook card model, album mode, PureRef integration plan |
 | [docs/requirements/REQ-3.md](docs/requirements/REQ-3.md) | sub-picture extraction (Tier 2 layout detector): filters, association, limits |
 | [docs/requirements/REQ-4.md](docs/requirements/REQ-4.md) | Tier 3 experiment (SAM 2 / Grounding DINO): metrics, findings, recommendation |
+| [docs/requirements/REQ-5.md](docs/requirements/REQ-5.md) | layout+sam2 hybrid: mask acceptance, fallback, crop results |

@@ -47,6 +47,8 @@ normalised anchors, and writes `cards.json` (page cards) plus human-readable
 Add `--pictures layout` to also crop sub-pictures per page into `pictures[]`
 (PaddleOCR PP-DocLayout; coarse on dense collages — verify crops before relying
 on them).
+On the `fzb/segmentation` branch, `--pictures layout+sam2` adds SAM 2 mask
+refinement (alpha PNG crops, `mode`/`mask`/`sam_score` fields).
 Card schema and field semantics:
 `/home/breezonto/workspace/ocr/docs/CARD_MODEL.md`.
 

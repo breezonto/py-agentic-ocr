@@ -248,32 +248,53 @@ def process_album(
                     max_area=picture_max_area,
                     min_score=picture_min_score,
                 )
+                refine = getattr(detector, "refine", None)
+                if refine is not None:
+                    regions = refine(target, regions)
                 owned_blocks = assign_text_blocks(blocks, regions, image_width, image_height)
                 for picture_index, (region, owned) in enumerate(zip(regions, owned_blocks)):
-                    x0 = max(0, int(round(region.bbox[0])))
-                    y0 = max(0, int(round(region.bbox[1])))
-                    x1 = min(image_width, int(round(region.bbox[2])))
-                    y1 = min(image_height, int(round(region.bbox[3])))
+                    crop_box = region.bbox
+                    x0 = max(0, int(round(crop_box[0])))
+                    y0 = max(0, int(round(crop_box[1])))
+                    x1 = min(image_width, int(round(crop_box[2])))
+                    y1 = min(image_height, int(round(crop_box[3])))
                     if x1 - x0 < 20 or y1 - y0 < 20:
                         continue
-                    crop_path = images_dir / f"{index + 1:04d}-{picture_index + 1:02d}.jpg"
-                    image.crop((x0, y0, x1, y1)).save(crop_path, "JPEG", quality=92)
+                    stem = f"{index + 1:04d}-{picture_index + 1:02d}"
+                    crop = image.crop((x0, y0, x1, y1))
+                    mode = "layout"
+                    mask_path: Path | None = None
+                    if region.mask is not None:
+                        mask_array = region.mask[y0:y1, x0:x1].astype("uint8") * 255
+                        crop_path = images_dir / f"{stem}.png"
+                        crop_rgba = crop.convert("RGBA")
+                        crop_rgba.putalpha(Image.fromarray(mask_array))
+                        crop_rgba.save(crop_path)
+                        mask_path = images_dir / f"{stem}-mask.png"
+                        Image.fromarray(mask_array).save(mask_path)
+                        mode = "sam2"
+                    else:
+                        crop_path = images_dir / f"{stem}.jpg"
+                        crop.save(crop_path, "JPEG", quality=92)
                     owned_text = "\n\n".join(blocks[position]["text"] for position in owned)
-                    pictures.append(
-                        {
-                            "id": f"p{index + 1:04d}-{picture_index + 1:02d}",
-                            "label": region.label,
-                            "score": round(region.score, 4),
-                            "bbox_px": [x0, y0, x1, y1],
-                            "anchor": [
-                                round((x0 + x1) / 2 / image_width, 4),
-                                round((y0 + y1) / 2 / image_height, 4),
-                            ],
-                            "image": _image_relative(crop_path, album_dir),
-                            "text": owned_text,
-                            "text_block_ids": [blocks[position]["id"] for position in owned],
-                        }
-                    )
+                    picture = {
+                        "id": f"p{index + 1:04d}-{picture_index + 1:02d}",
+                        "label": region.label,
+                        "score": round(region.score, 4),
+                        "mode": mode,
+                        "bbox_px": [x0, y0, x1, y1],
+                        "anchor": [
+                            round((x0 + x1) / 2 / image_width, 4),
+                            round((y0 + y1) / 2 / image_height, 4),
+                        ],
+                        "image": _image_relative(crop_path, album_dir),
+                        "text": owned_text,
+                        "text_block_ids": [blocks[position]["id"] for position in owned],
+                    }
+                    if mode == "sam2":
+                        picture["sam_score"] = round(region.mask_score or 0.0, 4)
+                        picture["mask"] = _image_relative(mask_path, album_dir)
+                    pictures.append(picture)
 
             cards.append(
                 {
