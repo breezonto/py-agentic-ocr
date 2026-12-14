@@ -143,6 +143,17 @@ panel). It gives the only formal precision/recall numbers:
 | SAM 2 auto | 5/2/1 | 0.71 | 0.83 | 0.77 |
 | Grounding DINO | 4/3/2 | 0.57 | 0.67 | 0.61 |
 
+![Vol 1 p130 benchmark: ground truth vs Tier 2/hybrid, SAM 2 automatic masks, and Grounding DINO](p130-benchmark.jpg)
+
+The page has six labelled illustrations (green boxes in the top-left panel)
+plus one typographic panel. Tier 2 and hybrid share the same six boxes (blue):
+five match, the tall
+right-hand cover is only partially captured. SAM 2 automatic masks produce seven
+boxes (orange) with two extra detections, and Grounding DINO produces seven
+(red) with lower recall and three extra boxes. The hybrid adds the alpha-mask
+crop inside the same blue boxes; its detection metrics are identical to Tier 2
+by construction.
+
 Corpus-level numbers are operational/quality proxies, not ground truth.
 
 ## 7. Why SAM 2 automatic mode was not run on all pages
@@ -178,6 +189,7 @@ Committed in this folder:
 | `pages.csv` | per-page metrics, all methods |
 | `summary.json` / `summary.md` | aggregates, consistency, errors, runtime |
 | `contact-sheet.png`, `crop-gallery.png` | visual examples |
+| `p130-benchmark.jpg` | labelled-page comparison: ground truth, Tier 2/hybrid, SAM 2 auto, Grounding DINO |
 | `grounding-audit.png`, `grounding-only-p53/p70.png` | recall-gap audit |
 
 Full outputs (page images, crops, masks, `cards.json`, `album.md`, logs) live in
