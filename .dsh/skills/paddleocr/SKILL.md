@@ -49,6 +49,9 @@ Add `--pictures layout` to also crop sub-pictures per page into `pictures[]`
 on them).
 On the `fzb/segmentation` branch, `--pictures layout+sam2` adds SAM 2 mask
 refinement (alpha PNG crops, `mode`/`mask`/`sam_score` fields).
+It only segments inside the layout boxes it is given (no page-wide search), so
+it refines crops but does not improve recall; evaluation:
+`/home/breezonto/workspace/ocr/evaluation/REPORT.md`.
 Card schema and field semantics:
 `/home/breezonto/workspace/ocr/docs/CARD_MODEL.md`.
 

@@ -25,8 +25,10 @@ pocr warmup             # fetch models + GPU probe
   is document-oriented and can merge or miss panels. Check `pictures[]` before
   trusting crops; captions are attached via `text_block_ids`.
 - On `fzb/segmentation`, `--pictures layout+sam2` refines each layout box with
-  SAM 2 (alpha PNG + `mask`/`sam_score`); it does not improve recall. Requires
-  `uv sync --extra segmentation`.
+  SAM 2 (alpha PNG + `mask`/`sam_score`). SAM only segments inside the boxes it
+  is given; it never searches the page, so recall is inherited from layout.
+  Requires `uv sync --extra segmentation`. Full-corpus results:
+  [evaluation/REPORT.md](evaluation/REPORT.md).
 - Lines are sorted geometrically by default, so two-column pages interleave.
   Pass `--layout auto` (or `columns`) for papers/reports; the page's `layout`
   metadata says whether a split was applied. Mixed layouts (title pages,

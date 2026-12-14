@@ -250,8 +250,11 @@ the mask is clipped to that box. `bbox_px` therefore stays the layout proposal
 (detection geometry and anchors are unchanged), while `image` is transparent
 outside the mask. If the mask score is below `--hybrid-mask-min-score` or the
 mask covers less than 15 % of the box, the card falls back to `mode: "layout"`
-with an opaque JPEG. The `sam2` mask is not a new proposal: a picture the layout
-detector missed cannot be recovered by the refiner.
+with an opaque JPEG. The `sam2` mask is not a new proposal: SAM only segments
+inside the boxes it is given and never searches the rest of the page, so a
+picture the layout detector missed cannot be recovered by the refiner. The
+[full-corpus evaluation](../evaluation/REPORT.md) measured this as a 104-page
+recall gap that only a proposal source (Grounding DINO) recovered.
 
 ---
 

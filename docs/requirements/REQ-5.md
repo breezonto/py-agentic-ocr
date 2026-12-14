@@ -50,6 +50,16 @@ Pipeline per page:
 and anchors are unchanged; only the crop pixels are refined. The image is RGBA
 with transparent background outside the mask.
 
+### Prompt semantics (important)
+
+SAM 2 only segments **inside the layout boxes it is given**. The box is a
+prompt, not a page-wide search: if the layout detector proposes nothing, the
+hybrid produces nothing; if a box covers only part of an illustration, SAM
+cannot recover the rest. Masks are clipped to the box, so the hybrid improves
+**crop precision**, never **recall**. The full-corpus test found 104 illustrated
+pages that the layout detector missed entirely; Grounding DINO recovered them
+(see [evaluation/REPORT.md](../../evaluation/REPORT.md)).
+
 ## Acceptance criteria
 
 - [x] `--pictures layout+sam2` works through `pocr album` and keeps all other
@@ -105,12 +115,13 @@ border-aware proposals or a tuned detector; the SAM refiner is orthogonal.
 ## Status
 
 done on `fzb/segmentation` (v0.3.0 + segmentation extra); `main` keeps Tier 2 as
-default. Experiment artifacts: `outputs/experiments/tier2-vs-tier3/`.
+default. Evaluation: [evaluation/REPORT.md](../../evaluation/REPORT.md)
+(summary: [evaluation/README.md](../../evaluation/README.md)).
 
 ## Full-corpus validation (245 pages)
 
-Both volumes were processed end-to-end (branch `fzb/segmentation`, commit
-`29fef50`):
+Both volumes were processed end-to-end (branch `fzb/segmentation`, full-test
+commit `4d15127`):
 
 | Method | Pictures | Pages w/ pics | Runtime | Invalid outputs |
 |---|---|---|---|---|
@@ -130,8 +141,9 @@ Both volumes were processed end-to-end (branch `fzb/segmentation`, commit
   genuine illustrations on all six. The hybrid cannot fix this because it only
   refines existing proposals.
 
-Full report and per-page data: `outputs/experiments/full/report/`
-(`FINAL_REPORT.md`, `pages.csv`, `summary.json`, contact sheets).
+Full report and per-page data are committed under `evaluation/`
+(`REPORT.md`, `pages.csv`, `summary.json`, contact sheets); the raw outputs
+remain in `outputs/experiments/full/` (gitignored).
 
 Next step: union the layout and grounding proposals, deduplicate, and feed them
 into the existing SAM 2 refiner; label ~30 stratified pages to measure real

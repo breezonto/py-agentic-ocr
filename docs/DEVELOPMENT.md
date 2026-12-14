@@ -24,6 +24,7 @@
 | `scripts/compare-pictures.py` | Scores picture backends against labelled boxes (IoU/P/R/F1), draws overlays and writes `metrics.json`. |
 | `scripts/analyze-full-experiment.py` | Full-corpus QA: per-page integrity, coverage, background/mask stats, method consistency; writes CSV/JSON/Markdown. |
 | `schema/card-model.schema.json` | Machine-readable JSON Schema for `cards.json` (draft 2020-12); validated by `test-album.sh`. |
+| `evaluation/` | Committed full-corpus evaluation: report, per-page CSV, aggregates, contact sheets. Raw outputs stay in `outputs/` (gitignored). |
 | `scripts/make-samples.py` | Regenerates the committed sample images. |
 | `samples/` | `tiny.png` (smoke), `demo.png` (single column), `two-column.png` (REQ-1 fixture). |
 | `.dsh/skills/paddleocr/SKILL.md` | Agent skill (project copy; the installed copy lives in `~/.dsh/skills/paddleocr/`). |

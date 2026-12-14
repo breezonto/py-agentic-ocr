@@ -211,9 +211,12 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
   passed to `SAM2ImagePredictor` as box prompts (one image embedding, one prompt
   per box). The mask is clipped to the box, saved as RGBA PNG + mask sidecar,
   and falls back to the rectangular crop when `sam_score` or mask coverage is
-  too low. Detection geometry stays the layout box, so recall is proposal-bound:
-  SAM refines boundaries, it does not find missed panels. See
-  [REQ-5](requirements/REQ-5.md).
+  too low. SAM never searches outside the prompt boxes; it refines boundaries,
+  it does not find missed panels. Detection geometry stays the layout box, so
+  recall is proposal-bound. A full-corpus run measured 287/287 accepted masks
+  but a 104-page recall gap versus Grounding DINO proposals. See
+  [REQ-5](requirements/REQ-5.md) and
+  [evaluation/REPORT.md](../evaluation/REPORT.md).
 - **Text blocks** — OCR lines are merged by proximity: stacked lines when the
   vertical gap ≤ 1.5 × median line height and they overlap horizontally;
   side-by-side lines when the horizontal gap meets the same threshold with

@@ -40,6 +40,27 @@ fetched on demand — see [docs/MODELS.md](docs/MODELS.md).
 - **Self-check** — `scripts/smoke.sh` asserts version, GPU visibility, OCR,
   failure semantics, and markdown output in a few seconds.
 
+## Result teaser — picture extraction at corpus scale
+
+All **245 pages** of the two AKIRA Club albums were processed end-to-end:
+
+| Method | Pictures | Pages with pictures | Runtime (245 pages) | Invalid outputs |
+|---|---|---|---|---|
+| Tier 2 (`--pictures layout`) | 287 | 68 / 245 | 2:30 | 0 |
+| **Hybrid (`--pictures layout+sam2`)** | 287 | 68 / 245 | 3:10 | 0 |
+| Grounding DINO (`--pictures grounding`) | 397 | 170 / 245 | 4:10 | 0 |
+
+- The hybrid produced **287/287 accepted masks** (0 fallbacks) and reduced
+  page-background pixels inside crops from **20.6 % to 15.1 %** (−27 % relative).
+- Every page, crop, mask, and schema validated: **0 integrity errors**.
+- The hybrid **refines only inside Tier 2 boxes** — it does not find missed
+  pictures. The full test exposed that gap: Grounding DINO found genuine
+  illustrations on **104 pages where the layout detector found none**.
+
+![Corpus contact sheet](evaluation/contact-sheet.png)
+
+Full report, metrics, and audit: [evaluation/REPORT.md](evaluation/REPORT.md).
+
 ## Quick start
 
 ```bash
@@ -200,7 +221,9 @@ How it works:
 - **Hybrid crops (opt-in, branch)** — `--pictures layout+sam2` keeps those
   proposals but refines each with a SAM 2 box prompt, saving an alpha PNG crop
   (`mode: "sam2"`, `mask`, `sam_score`) and falling back to the rectangle when
-  the mask is weak. Detection is unchanged; only crop pixels improve.
+  the mask is weak. SAM only segments **inside the proposed boxes**; it never
+  searches the page, so detection is unchanged and recall is inherited from
+  Tier 2 (see the [evaluation](evaluation/REPORT.md)).
 
 Abridged `cards.json`:
 
@@ -330,7 +353,9 @@ so it can run in a fresh environment. See
   sub-pictures, but the detector is document-oriented: on dense collages it can
   merge or miss panels (a 7-panel test page yielded 5 full + 1 partial crops).
   `layout+sam2` refines the mask inside each box but cannot recover a missed
-  panel; text printed inside artwork remains visible and repeated as OCR text.
+  panel — the full-corpus evaluation found 104 illustrated pages that layout
+  missed entirely and Grounding DINO recovered. Text printed inside artwork
+  remains visible and repeated as OCR text.
 - The upstream `paddleocr` binary also exists in `.venv/bin/paddleocr`
   (`doc2md` for Office documents, `api` for the cloud service).
 
@@ -347,3 +372,4 @@ so it can run in a fresh environment. See
 | [docs/requirements/REQ-3.md](docs/requirements/REQ-3.md) | sub-picture extraction (Tier 2 layout detector): filters, association, limits |
 | [docs/requirements/REQ-4.md](docs/requirements/REQ-4.md) | Tier 3 experiment (SAM 2 / Grounding DINO): metrics, findings, recommendation |
 | [docs/requirements/REQ-5.md](docs/requirements/REQ-5.md) | layout+sam2 hybrid: mask acceptance, fallback, crop results |
+| [evaluation/REPORT.md](evaluation/REPORT.md) | full-corpus evaluation: 245 pages, integrity, recall gap, crop quality, recommendations |

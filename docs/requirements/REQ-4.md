@@ -72,6 +72,11 @@ SAM 2 give 0, Grounding DINO 1 (whole text column mistaken for a cover).
   ~12 s, and leaves the missing-panel recall gap to better proposals.
 - Keep the Grounding DINO backend experimental, not default.
 
+The full-corpus follow-up is summarized in
+[evaluation/REPORT.md](../../evaluation/REPORT.md): 245 pages, 0 integrity
+errors, 287/287 hybrid masks, and a 104-page recall gap where Grounding DINO
+found illustrations the layout detector missed.
+
 ## Reproduce
 
 ```bash
