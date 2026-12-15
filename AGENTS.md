@@ -29,6 +29,9 @@ pocr warmup             # fetch models + GPU probe
   is given; it never searches the page, so recall is inherited from layout.
   Requires `uv sync --extra segmentation`. Full-corpus results:
   [evaluation/REPORT.md](evaluation/REPORT.md).
+- Album `cards.json` files render directly in dsh-plaza's PureRef view: open
+  Plaza → PureRef and click/drag `cards.json` in the file explorer. Hybrid
+  pictures (`mode: "sam2"`) are drawn as teal overlays; `T` toggles overlays.
 - Lines are sorted geometrically by default, so two-column pages interleave.
   Pass `--layout auto` (or `columns`) for papers/reports; the page's `layout`
   metadata says whether a split was applied. Mixed layouts (title pages,

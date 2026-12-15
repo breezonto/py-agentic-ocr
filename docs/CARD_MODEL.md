@@ -431,38 +431,28 @@ jq -r '.cards[] | .page as $p | .pictures[] | "\($p): \(.id) \(.image) \(.score)
 jq -r '.cards[] | .pictures[] | select(.text_block_ids | length == 0) | .id' vol-1/cards.json
 ```
 
-### Building a canvas board (future PureRef integration)
+### Rendering in dsh-plaza's PureRef
 
-The model is shaped so a board can be derived without touching OCR:
+`dsh-plaza` implements the canvas consumer: its built-in **PureRef** view
+imports a card-model album when `cards.json` is clicked or dragged from the file
+explorer (implementation: dsh-plaza `docs/requirements/REQ-5.md`).
 
-```python
-import json
-from pathlib import Path
+- One isolated **CardBox** per card: page image, OCR text-block overlays from
+  `text_blocks[].bbox_px`, picture overlays from `pictures[].bbox_px` (hybrid
+  `mode: "sam2"` boxes get a teal style), and the card text as a footer.
+- The board toolbar's **`T`** toggles OCR/picture overlays; card boxes can be
+  selected, dragged, and deleted.
+- The tab record stores only layout (`albumPath`, `cardId`, page,
+  classification, image size, x/y/scale); `cards.json` and the image files
+  remain the source of truth and are read on demand.
+- A second album starts a new grid to the right; re-importing the same album is
+  deduplicated by album path + card id.
 
-album_dir = Path("outputs/akira/vol-1")
-doc = json.loads((album_dir / "cards.json").read_text())
-
-nodes = []
-for card in doc["cards"]:
-    image_file = album_dir / card["image"]["path"]
-    nodes.append({
-        "type": "image",
-        "src": str(image_file),
-        "page": card["page"],
-        "size": [card["image"]["width"], card["image"]["height"]],
-    })
-    for block in card["text_blocks"]:
-        nodes.append({
-            "type": "note",
-            "text": block["text"],
-            "page": card["page"],
-            "anchor": block["anchor"],   # 0..1 relative to the image
-            "zone": block["zone"],
-        })
-```
-
-This is a sketch, not an integration: placing cards on a dsh-plaza canvas,
-persisting the layout, and linking notes to image nodes is REQ-2 future work.
+Hybrid output is directly usable: `pocr album … --pictures layout+sam2` writes
+`cards.json` with `pictures[].mode = "sam2"`, and PureRef renders the page image
+with those picture boxes overlaid. The alpha crops/masks in `images/` are still
+available for consumers that want the isolated pixels rather than the page
+context.
 
 ---
 

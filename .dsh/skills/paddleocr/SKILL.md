@@ -52,6 +52,8 @@ refinement (alpha PNG crops, `mode`/`mask`/`sam_score` fields).
 It only segments inside the layout boxes it is given (no page-wide search), so
 it refines crops but does not improve recall; evaluation:
 `/home/breezonto/workspace/ocr/evaluation/REPORT.md`.
+Any album's `cards.json` can be opened in dsh-plaza's Plaza → PureRef view
+(click/drag it in the file explorer); hybrid pictures render as teal overlays.
 Card schema and field semantics:
 `/home/breezonto/workspace/ocr/docs/CARD_MODEL.md`.
 

@@ -126,9 +126,11 @@ the text as blockquote paragraphs.
   `index.md` and the CLI summary.
 - [x] `cards.json` validates against the published JSON Schema
   (`schema/card-model.schema.json`), checked by `scripts/test-album.sh`.
-- [x] The card JSON is shaped for a future PureRef-style canvas: image path,
-  page order, anchor coordinates, zones, neighbours.
-- [x] No integration with dsh-plaza is performed (future work).
+- [x] The card JSON is shaped for a PureRef-style canvas: image path, page
+  order, anchor coordinates, zones, neighbours.
+- [x] dsh-plaza's built-in PureRef view imports the album directly (one card box
+  per page, OCR and `sam2` picture overlays; implemented in dsh-plaza's
+  `docs/requirements/REQ-5.md`).
 
 ## Design notes
 
@@ -166,9 +168,9 @@ the text as blockquote paragraphs.
 
 ## Future work
 
-1. **PureRef / dsh-plaza canvas integration** — map `cards[]` to canvas image
-   elements (image + anchor + text note), and persist a board layout. The
-   `anchor` and `zone` fields are intended for this.
+1. **Richer PureRef board support** — beyond the current page-card boxes:
+   per-picture card boxes, mask/alpha compositing on the board, and saved board
+   presets.
 2. **Picture segmentation** — detect multiple pictures per page (grids of
    covers, collages) and emit one card per picture with the nearest caption
    blocks, using a layout/picture detector rather than page-level cards.
@@ -182,6 +184,6 @@ the text as blockquote paragraphs.
 
 ## Status
 
-done (v0.3.0) — page-level card model, markdown, image extraction, CLI mode, and
-tests for the two AKIRA Club volumes. Collage splitting and canvas integration
-remain future work.
+done (v0.3.0) — page-level card model, markdown, image extraction, CLI mode,
+tests, and dsh-plaza PureRef import. Collage splitting and richer board
+features remain future work.

@@ -249,11 +249,11 @@ Abridged `cards.json`:
 
 `album.md` uses the same ids as anchors (`<a id="p0001">`), an HTML comment with
 the card id/classification, the page image, and the text as blockquote
-paragraphs. The schema and the PureRef integration plan are in
+paragraphs. The schema and the PureRef behaviour are in
 [docs/CARD_MODEL.md](docs/CARD_MODEL.md) and
 [docs/requirements/REQ-2.md](docs/requirements/REQ-2.md); the machine schema is
-[schema/card-model.schema.json](schema/card-model.schema.json), and canvas
-integration is not implemented.
+[schema/card-model.schema.json](schema/card-model.schema.json). Plaza's
+built-in PureRef view imports `cards.json` directly.
 
 Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
 (render fallback), `--min-confidence 0.5`, `--det-limit-side-len 1280`,
@@ -276,6 +276,30 @@ the fast default; see [REQ-4](docs/requirements/REQ-4.md) and
  "image": "images/0130-02.png", "mask": "images/0130-02-mask.png",
  "sam_score": 0.92, "text": "第51回 …", "text_block_ids": ["b03"]}
 ```
+
+### Open the cards in Plaza's PureRef
+
+`dsh-plaza`'s built-in PureRef board reads this card model natively: click or
+drag an album's `cards.json` in the file explorer. Generate hybrid cards and
+open them:
+
+```bash
+uv sync --extra segmentation
+pocr album "Akira Club … Vol 1.pdf" "Akira Club … Vol 2.pdf" \
+  --out /home/breezonto/workspace/dsh-workspace/assets/albums/akira-cards \
+  --lang japan --pictures layout+sam2
+```
+
+Then in DSH: **Plaza → PureRef** → right-hand file explorer → click
+`vol-1/cards.json` (and `vol-2/cards.json`; the second album starts a new grid
+to the right). Each card renders as an isolated page box with its page image,
+OCR text-block overlays, teal `sam2` picture overlays, and caption footer. The
+board's **`T`** toggles overlays; cards can be selected, dragged, and deleted.
+`cards.json` remains the source of truth for image paths and geometry.
+
+The generated example under
+`/home/breezonto/workspace/dsh-workspace/assets/albums/akira-cards` has 245
+cards and 287 `sam2` pictures.
 
 ## Performance (measured)
 

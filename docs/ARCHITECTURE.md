@@ -225,8 +225,8 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
   band sorter.
 - **Proximity data** — each block keeps its pixel `bbox_px` and a normalised
   `anchor` (block centre ÷ page size), plus a coarse `zone`. These are the
-  fields a future canvas (dsh-plaza PureRef view) would use for image cards and
-  text notes; no integration exists yet.
+  fields dsh-plaza's built-in PureRef view uses to align OCR and picture
+  overlays on each card box (one box per card; click/drag `cards.json`).
 - **Classification** — `artwork` (no lines), `text` (≥ 20 lines or ≥ 15 % text
   area), otherwise `captioned`.
 - **Cost** — ~0.4–0.6 s/page on the RTX 3060 (japan model, native 300 dpi);
