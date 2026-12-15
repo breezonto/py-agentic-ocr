@@ -43,6 +43,16 @@
       "minItems": 4,
       "maxItems": 4
     },
+    "locale": {
+      "enum": ["en-US", "zh-Hans", "ja-JP", "es-ES"],
+      "description": "Currently supported translation locales: English (US), Simplified Chinese, Japanese, Spanish (Spain)."
+    },
+    "translations": {
+      "type": "object",
+      "description": "Translated text keyed by supported locale. The original OCR text stays in `text`; omitted keys mean that language is not available.",
+      "propertyNames": { "$ref": "#/$defs/locale" },
+      "additionalProperties": { "type": "string", "pattern": "\\S" }
+    },
     "album": {
       "type": "object",
       "required": ["title", "source", "pages", "cards", "lang", "min_confidence", "generated_at", "generator"],
@@ -61,6 +71,10 @@
           "description": "What cards[] contains: one card per page, or one per cropped picture (reported only by --cards)."
         },
         "lang": { "type": "string", "description": "PaddleOCR language used (e.g. japan)." },
+        "dominant_language": {
+          "$ref": "#/$defs/locale",
+          "description": "Globally decided dominant language of the album text (one of the supported locale codes), computed automatically after cards are generated. Omitted when no supported language is detected."
+        },
         "min_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "generated_at": { "type": "string", "description": "UTC ISO-8601 timestamp." },
         "generator": {
@@ -200,6 +214,7 @@
         "mask": { "type": "string", "description": "Optional PNG mask for sam2 crops, same dimensions as the opaque crop (white = picture); it is not an alpha cutout." },
         "sam_score": { "type": "number", "minimum": 0, "maximum": 1, "description": "SAM 2 mask quality score." },
         "text": { "type": "string", "description": "Captions/blocks assigned to this picture, joined by blank lines." },
+        "translations": { "$ref": "#/$defs/translations" },
         "text_block_ids": {
           "type": "array",
           "items": { "type": "string", "pattern": "^b[0-9]{2,}$" },
@@ -263,6 +278,7 @@
           "type": "string",
           "description": "All block texts joined with a blank line; empty when no text was detected."
         },
+        "translations": { "$ref": "#/$defs/translations" },
         "pictures": {
           "type": "array",
           "items": { "$ref": "#/$defs/picture" },

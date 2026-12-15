@@ -227,7 +227,7 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
   `bbox_px`/`anchor`/`source_page`. A page with no accepted sub-picture gets
   its largest page-spanning layout proposal as a fallback crop, or the full
   page when there is none. This is the one-node-per-illustration mode consumed
-  by Plaza's PureRef board.
+  by Plaza's Workbench board.
 - **Text blocks** — OCR lines are merged by proximity: stacked lines when the
   vertical gap ≤ 1.5 × median line height and they overlap horizontally;
   side-by-side lines when the horizontal gap meets the same threshold with
@@ -236,10 +236,19 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
   band sorter.
 - **Proximity data** — each block keeps its pixel `bbox_px` and a normalised
   `anchor` (block centre ÷ page size), plus a coarse `zone`. These are the
-  fields dsh-plaza's built-in PureRef view uses to align OCR and picture
-  overlays on each card box (one box per card; click/drag `cards.json`).
+  fields dsh-plaza's built-in Workbench view uses to align OCR and picture
+  overlays on each card box; the top-bar **Open** dialog imports
+  `cards.json`, and the detail panel shows the selected node's text.
 - **Classification** — `artwork` (no lines), `text` (≥ 20 lines or ≥ 15 % text
   area), otherwise `captioned`.
+- **Multilingual text** — `text` is always the original OCR language. A
+  post-generation translation pass may add `translations` for `en-US`,
+  `zh-Hans`, `ja-JP`, and `es-ES`; pocr never translates on its own. After
+  cards are generated, pocr automatically computes one global
+  `album.dominant_language` over all card text, so mixed-language pieces use
+  the album language instead of per-piece guesses. See
+  [CARD_MODEL.md](CARD_MODEL.md) §4.8 and the
+  [PaddleOCR skill](../.dsh/skills/paddleocr/SKILL.md).
 - **Cost** — ~0.4–0.6 s/page on the RTX 3060 (japan model, native 300 dpi);
   embedded JPEGs make image output a copy, not a rasterisation.
 

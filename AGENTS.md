@@ -38,11 +38,24 @@ pocr warmup             # fetch models + GPU probe
   no accepted crop get their largest page-spanning proposal, else one
   full-page card, so no page disappears. The default `--cards page` contract
   is unchanged.
-- Album `cards.json` files render directly in dsh-plaza's PureRef view: open
-  Plaza → PureRef and click/drag `cards.json` in the file explorer. In page
-  mode, hybrid pictures (`mode: "sam2"`) are drawn as teal overlays and `T`
-  toggles overlays; in picture mode each node is the crop itself and its text
-  footer can be expanded/collapsed.
+- **Multilingual text:** `text` is always the original OCR-language text.
+  After cards are generated, `pocr album` automatically decides one global
+  `album.dominant_language` (one of `en-US`, `zh-Hans`, `ja-JP`, `es-ES`) from
+  all card text, so a mixed-language text piece still resolves to the album's
+  language rather than being classified per piece. A post-generation
+  translation pass (agent-driven, not by `pocr`) may add `translations` keyed
+  by those four locales only (never an `original` key): the dominant locale
+  holds the original text and the other three hold translations. Missing keys
+  mean unavailable. Regeneration preserves a translation only when the
+  card/picture id and original text still match. Translation workflow:
+  `.dsh/skills/paddleocr/SKILL.md`.
+- Album `cards.json` files render directly in dsh-plaza's Workbench
+  (PureRef-style) view: use the top-bar **Open** searchable file dialog (or
+  drop `cards.json`). The right-side panel is the selected-node detail panel;
+  its text area has a global language selector with exactly the four supported
+  locales, and the card footer stays in the original language. In page mode,
+  hybrid pictures (`mode: "sam2"`) are drawn as teal overlays and `T` toggles
+  overlays; in picture mode each node is the crop itself.
 - Lines are sorted geometrically by default, so two-column pages interleave.
   Pass `--layout auto` (or `columns`) for papers/reports; the page's `layout`
   metadata says whether a split was applied. Mixed layouts (title pages,

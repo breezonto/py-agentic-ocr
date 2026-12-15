@@ -16,6 +16,8 @@ anything. Verify with `pocr info --json`.
 * Extract text from screenshots, photos, scans, receipts, forms, invoices.
 * OCR a PDF page by page (rendered internally with pypdfium2).
 * Batch-process a directory of images into per-file JSON.
+* Translate already-generated `pocr album` card text into the supported locales
+  as a post-generation pass (see "Multilingual card text" below).
 
 Not for: heavy document layout/table reconstruction (use `paddleocr doc2md` /
 PP-Structure pipelines directly), handwriting-only corpora, or pure image
@@ -59,12 +61,48 @@ sidecar, not an alpha cutout.
 It only segments inside the layout boxes it is given (no page-wide search), so
 it refines crops but does not improve recall; evaluation:
 `/home/breezonto/workspace/ocr/evaluation/REPORT.md`.
-Any album's `cards.json` can be opened in dsh-plaza's Plaza → PureRef view
-(click/drag it in the file explorer); page mode draws hybrid pictures as teal
-overlays, picture mode shows each crop as its own node with a text footer that
-expands/collapses.
+Any album's `cards.json` can be opened in dsh-plaza's Workbench
+(PureRef-style) view via the top-bar **Open** file picker (or drag/drop). The
+right-side panel is the selected-node detail panel; its text area has a global
+language selector, while card footers always show the original text.
 Card schema and field semantics:
 `/home/breezonto/workspace/ocr/docs/CARD_MODEL.md`.
+
+### Multilingual card text (post-generation)
+
+`pocr album` always writes the original OCR text in `text`; it does not call a
+translation service. When the user requests translation after cards exist,
+run a separate agent-driven pass:
+
+1. Read each album's `cards.json` and collect the non-empty `text` of cards and
+   (in page mode) `pictures[]` entries.
+2. Determine the album's **global dominant language** once, over all card and
+   picture text together, after cards have been generated. Use
+   `album.dominant_language` when `pocr album` wrote it; otherwise compute it
+   globally (never per text piece) and choose one of the four supported locales:
+   `en-US` (English US), `zh-Hans` (Simplified Chinese), `ja-JP` (Japanese), or
+   `es-ES` (Spanish Spain). This resolves a text piece that mixes languages:
+   every piece is treated as the album's dominant language, so neighbouring
+   cards cannot disagree. Automatically record/confirm the result as the album's
+   dominant language when the schema allows it.
+3. Fill all four supported locales in each non-empty card/picture `translations`
+   object: put the unchanged original `text` in the dominant locale's slot and
+   translate the text into the other three. Do not add an `original` key or any
+   other locale key. Keep line/paragraph breaks and do not translate ids, paths,
+   labels, or geometry.
+4. Never overwrite `text`; preserve existing locales unless the user explicitly
+   asked to replace them. Omit a locale only when its translation is genuinely
+   unavailable (the Workbench detail panel then shows "The language selected
+   not available now").
+5. Write the JSON back and validate it against
+   `schema/card-model.schema.json`.
+6. If `pocr album` is rerun later into the same output directory, translations
+   are preserved only when the card/picture id and original `text` still match.
+   Recheck that match after regeneration.
+
+The Workbench detail panel's language selector is global (it persists per
+browser) and offers exactly the four supported locales (default `en-US`; there
+is no Original option); card footers remain in the original OCR language.
 
 Exit codes: `0` ok, `2` usage, `3` bad/missing input, `4` engine (model/CUDA)
 failure. On failure with `--json`, stdout still contains

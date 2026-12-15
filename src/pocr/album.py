@@ -33,6 +33,7 @@ import io
 import json
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -44,6 +45,22 @@ from .engine import OcrEngine, _line_span, _order_reading_order
 from .pictures import PictureDetector, assign_text_blocks, filter_regions
 
 CARDS_SCHEMA_VERSION = 1
+TRANSLATION_LOCALES = {"en-US", "zh-Hans", "ja-JP", "es-ES"}
+
+# Lightweight, dependency-free word lists used only to break the English/Spanish
+# tie after script classification. They are intentionally small: the dominant
+# language decision is global and script counts carry the hard cases.
+_EN_STOPWORDS = frozenset(
+    "the and of to in is for with on that this as by from at be are it or an "
+    "you we they he she his her their not but was were have has had will would "
+    "can could about into over after before all any some more most other".split()
+)
+_ES_STOPWORDS = frozenset(
+    "el la los las de del que y en un una unos unas es son por para con sin "
+    "sobre entre al se su sus lo como mas más pero este esta estos estas ese "
+    "esa fue ser estar hay muy también tambien cuando donde desde hasta todo "
+    "toda todos todas otro otra no sí".split()
+)
 
 
 # --------------------------------------------------------------------- helpers
@@ -186,6 +203,127 @@ def _image_relative(path: Path, album_dir: Path) -> str:
         return path.relative_to(album_dir).as_posix()
     except ValueError:  # pragma: no cover - defensive
         return path.as_posix()
+
+
+def _clean_translations(value: Any) -> dict[str, str] | None:
+    if not isinstance(value, dict):
+        return None
+    translations = {
+        locale: text
+        for locale, text in value.items()
+        if locale in TRANSLATION_LOCALES and isinstance(text, str) and text.strip() != ""
+    }
+    return translations or None
+
+
+def _load_existing_translations(album_dir: Path) -> dict[str, tuple[str, dict[str, str]]]:
+    """Index translations from an existing cards.json by id + original text."""
+    path = album_dir / "cards.json"
+    if not path.is_file():
+        return {}
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    cards = document.get("cards") if isinstance(document, dict) else None
+    if not isinstance(cards, list):
+        return {}
+    table: dict[str, tuple[str, dict[str, str]]] = {}
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+        translations = _clean_translations(card.get("translations"))
+        if isinstance(card.get("id"), str) and isinstance(card.get("text"), str) and translations:
+            table[card["id"]] = (card["text"], translations)
+        pictures = card.get("pictures")
+        if not isinstance(pictures, list):
+            continue
+        for picture in pictures:
+            if not isinstance(picture, dict):
+                continue
+            translations = _clean_translations(picture.get("translations"))
+            if isinstance(picture.get("id"), str) and isinstance(picture.get("text"), str) and translations:
+                table[picture["id"]] = (picture["text"], translations)
+    return table
+
+
+def _restore_translations(cards: list[dict[str, Any]], table: dict[str, tuple[str, dict[str, str]]]) -> None:
+    """Keep translations only where the id and original text still match."""
+    if not table:
+        return
+    for card in cards:
+        match = table.get(card.get("id"))
+        if match is not None and match[0] == card.get("text"):
+            card["translations"] = dict(match[1])
+        for picture in card.get("pictures") or []:
+            match = table.get(picture.get("id"))
+            if match is not None and match[0] == picture.get("text"):
+                picture["translations"] = dict(match[1])
+
+
+def _script_counts(texts: list[str]) -> tuple[int, int, int]:
+    """Count Japanese kana, CJK ideographs, and Latin letters across texts."""
+    kana = 0
+    han = 0
+    latin = 0
+    for text in texts:
+        for char in text:
+            code = ord(char)
+            if 0x3040 <= code <= 0x30FF or 0x31F0 <= code <= 0x31FF:
+                kana += 1
+            elif (
+                0x3400 <= code <= 0x4DBF
+                or 0x4E00 <= code <= 0x9FFF
+                or 0xF900 <= code <= 0xFAFF
+                or 0x20000 <= code <= 0x2FA1F
+            ):
+                han += 1
+            elif char.isalpha() and unicodedata.name(char, "").startswith("LATIN"):
+                latin += 1
+    return kana, han, latin
+
+
+def _latin_language_scores(texts: list[str]) -> tuple[int, int]:
+    """Score English vs Spanish using stopwords and Spanish-only marks."""
+    english = 0
+    spanish = 0
+    for text in texts:
+        for word in re.findall(r"[a-záéíóúüñ]+", text.lower()):
+            if word in _EN_STOPWORDS:
+                english += 1
+            if word in _ES_STOPWORDS:
+                spanish += 1
+        spanish += 2 * sum(text.count(mark) for mark in "ñ¿¡")
+    return english, spanish
+
+
+def _dominant_language(cards: list[dict[str, Any]]) -> str | None:
+    """Decide one supported locale for the whole album, after cards exist.
+
+    The decision is global on purpose: a single text piece may mix languages
+    (for example Japanese with English titles), so per-piece detection would
+    assign different source languages to neighbouring cards. Script counts over
+    all card text choose Japanese (kana present), Chinese (CJK without kana),
+    or English/Spanish (Latin text + stopwords). The dominant locale is then
+    the slot that holds the original text in the translation pass; the other
+    three locales receive translations.
+    """
+    texts = [
+        card["text"]
+        for card in cards
+        if isinstance(card, dict) and isinstance(card.get("text"), str) and card["text"].strip()
+    ]
+    if not texts:
+        return None
+    kana, han, latin = _script_counts(texts)
+    if kana > 0:
+        return "ja-JP"
+    if han > 0 and (latin == 0 or han >= latin * 0.2):
+        return "zh-Hans"
+    if latin > 0:
+        english, spanish = _latin_language_scores(texts)
+        return "es-ES" if spanish > english and spanish > 0 else "en-US"
+    return None
 
 
 # ------------------------------------------------------------------- pipeline
@@ -451,6 +589,8 @@ def process_album(
             "prev": cards[position - 1]["id"] if position > 0 else None,
             "next": cards[position + 1]["id"] if position + 1 < len(cards) else None,
         }
+    _restore_translations(cards, _load_existing_translations(album_dir))
+    dominant_language = _dominant_language(cards)
 
     volume_match = re.search(r"vol(?:ume)?\.?\s*(\d+)", source.stem, re.IGNORECASE)
     album = {
@@ -465,6 +605,8 @@ def process_album(
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "generator": {"name": "pocr", "version": __version__},
     }
+    if dominant_language is not None:
+        album["dominant_language"] = dominant_language
     cards_document = {
         "schema_version": CARDS_SCHEMA_VERSION,
         "kind": "artbook-cards",
@@ -484,6 +626,7 @@ def process_album(
         "cards": len(cards),
         "card_unit": card_unit,
         "with_text": sum(1 for card in cards if card["text"]),
+        "dominant_language": dominant_language,
         "text_pages": sum(1 for card in page_cards if card["classification"] == "text"),
         "pictures": sum(len(card["pictures"]) for card in page_cards),
         "pages_with_pictures": sum(1 for card in page_cards if card["pictures"]),

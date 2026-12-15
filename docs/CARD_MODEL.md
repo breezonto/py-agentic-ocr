@@ -49,7 +49,7 @@ captions. The page card stays the parent and remains the fallback.
 `--cards picture` flips the card unit: **the card is the cropped illustration**
 (or, when a page has no detected sub-picture, a full-page fallback), and the
 page is represented by the `source_page` field and `bbox_px`. This is the mode
-to use when importing cards into a canvas such as Plaza's PureRef, where each
+to use when importing cards into a canvas such as Plaza's Workbench (PureRef-style), where each
 node should be one picture plus its associated text.
 
 ### Why page-level cards?
@@ -92,6 +92,7 @@ The album object:
   "pages": 130,
   "cards": 130,
   "lang": "japan",
+  "dominant_language": "ja-JP",
   "min_confidence": 0.5,
   "generated_at": "2026-12-13T23:53:37+00:00",
   "generator": {"name": "pocr", "version": "0.3.0"}
@@ -102,6 +103,10 @@ The album object:
   picture mode one page can yield several cards); when `--limit` is used it is
   the limited count, not the PDF's total.
 - `card_unit` is `"page"` or `"picture"` and records which card unit was emitted.
+- `dominant_language` is the album's globally decided dominant language, one of
+  `en-US`, `zh-Hans`, `ja-JP`, or `es-ES`, computed automatically from all card
+  text after cards are generated (omitted if no supported language is
+  detected). It is not the per-card language of every text piece.
 - `source` is an absolute path recorded at generation time; it is provenance,
   not a portable link.
 - `generated_at` is UTC ISO-8601.
@@ -169,6 +174,7 @@ A page with no detected text is the same shape with `text: ""`,
 | `image` | object | yes | The picture (see 4.2). |
 | `bbox_pt` | `[x0, y0, x1, y1]` numbers | yes | The page rectangle in **PDF points**, normally `[0, 0, width_pt, height_pt]`; for picture cards, the crop rectangle. Resolution-independent. |
 | `text` | string | yes | All block texts joined with a blank line (`"\n\n"`); empty when no text. This is the convenience field for search/embedding. |
+| `translations` | object | no | Post-generation translations keyed by supported locale; `text` stays the original OCR text. See §4.8. |
 | `text_blocks` | array | yes | Spatially clustered OCR text (see 4.3); sorted top-to-bottom, left-to-right by block bbox. Picture cards carry no page-level overlays, so this is empty and the text is in `text`. |
 | `stats` | object | yes | Derived numbers (see 4.5). |
 | `neighbors` | object | yes | `{prev, next}` card ids or `null` at the ends. |
@@ -247,6 +253,7 @@ card is still the parent; existing fields are unchanged.
 | `mask` | string (optional) | Grayscale mask PNG (`sam2` only), same dimensions as the crop; white = picture. It describes the silhouette inside the crop and is not an alpha cutout. |
 | `sam_score` | number 0–1 (optional) | SAM 2 mask-quality score (`sam2` only). |
 | `text` | string | Text blocks assigned to this picture (blank-line joined). |
+| `translations` | object | Optional post-generation translations keyed by supported locale; see §4.8. |
 | `text_block_ids` | string[] | Ids of the assigned `text_blocks[]` entries. |
 
 Assignment is geometric: a text block belongs to the picture containing its
@@ -319,6 +326,57 @@ source text blocks; `stats.text_area_ratio` is `0.0` because their bboxes are
 page-relative and no longer describe this crop. A full-page fallback uses the
 page id (`p0042`), `label: "page"`, `mode: "page"`, the page image as `image`,
 and the page's original stats.
+
+### 4.8 Multilingual text (`translations`)
+
+`text` is always the **original OCR-language text**. After cards are generated,
+`pocr album` automatically decides one **global** `album.dominant_language`
+from all card text. This global decision is deliberate: a single text piece may
+mix languages (for example Japanese with English titles), so deciding per piece
+would assign different source languages to neighbouring cards. The dominant
+language is one of the four supported locales below.
+
+A post-generation translation pass can add an optional `translations` object
+to a card or a picture entry:
+
+```json
+{
+  "text": "第51回\nHIROOTOMO'S\n…",
+  "translations": {
+    "en-US": "Issue 51\nHIROOTOMO'S\n…",
+    "zh-Hans": "第51期\nHIROOTOMO'S\n…",
+    "ja-JP": "第51回\nHIROOTOMO'S\n…",
+    "es-ES": "Número 51\nHIROOTOMO'S\n…"
+  }
+}
+```
+
+Currently supported locales:
+
+| Locale | Language |
+|---|---|
+| `en-US` | English (US) |
+| `zh-Hans` | Simplified Chinese |
+| `ja-JP` | Japanese |
+| `es-ES` | Spanish (Spain) |
+
+- **pocr does not translate.** Translation is a separate agent-driven step
+  after generation; the OCR pipeline only writes `text` in the source language.
+- The translation pass fills the four supported locales: the dominant locale
+  (`album.dominant_language`) holds the original `text`, and the other three
+  hold translations. There is no `original` locale key and no "Original"
+  dropdown option; `text` itself remains the canonical original.
+- A missing or blank locale value means that translation is not available;
+  consumers must not substitute a different language silently.
+- `translations` is optional on both card and picture entries. Keep `text`
+  unchanged when adding translations.
+- Re-running `pocr album` preserves existing translations only when the emitted
+  card/picture id and original `text` still match; changed text drops stale
+  translations.
+- The dsh-plaza detail panel exposes a global language selector for exactly
+  these four locales (default `en-US`); the card footer always shows the
+  original text.
+See [REQ-8](requirements/REQ-8.md) for the requirement history.
 
 ---
 
@@ -438,6 +496,14 @@ invariants follow the list.
     for a full-page fallback), and `text_block_ids` reference the source page's
     blocks. `stats.lines`/`stats.blocks` count those blocks; `text_area_ratio`
     is `0.0` for crops and the page value for a full-page fallback.
+23. Optional `translations` objects use only the four supported locale keys
+    (`en-US`, `zh-Hans`, `ja-JP`, `es-ES`) and string values; an `original`
+    key is not valid. A missing key means that language is unavailable;
+    `text` remains the original OCR text.
+24. Regeneration preserves a translation only when the card/picture id and
+    original `text` match the previous output.
+25. `album.dominant_language`, when present, is one of the four supported
+    locales and is decided globally from all card text.
 
 Uniqueness of ids is not expressible in JSON Schema; it holds because ids are
 derived from page numbers and pages are processed once.
@@ -449,7 +515,7 @@ derived from page numbers and pages are processed once.
 The normative schema is
 [`schema/card-model.schema.json`](../schema/card-model.schema.json), draft
 2020-12. It defines `album`, `card`, `image`, `textBlock`, `line`, `stats`,
-`neighbors`, and `picture` under `$defs`, and uses `prefixItems` +
+`neighbors`, `picture`, `locale`, and `translations` under `$defs`, and uses `prefixItems` +
 `items: false` for fixed tuples so a box cannot silently grow or shrink.
 
 Validate a generated album (jsonschema is not a runtime dependency; `uv` can
@@ -484,6 +550,8 @@ ranges.
 | `classification` | No lines → `artwork`; ≥ 20 lines or ratio ≥ 0.15 → `text`; else `captioned`. |
 | `stats.text_area_ratio` | Σ block bbox areas ÷ page area, clipped to 1. |
 | `text` | Blocks joined with a blank line. |
+| `dominant_language` | Computed automatically after cards are built, from script counts (and English/Spanish word scores) over all card text; one album-level locale or omitted. |
+| `translations` | Not produced by pocr; added by the agent translation pass. Existing valid translations are carried over when id + original text match on regeneration. |
 | `neighbors` | Second pass after all cards exist. |
 | `pictures[]` | `LayoutPictureDetector` proposes regions, `filter_regions()` drops small/large/low-score/overlapping boxes, `assign_text_blocks()` attaches captions, and crops are saved as `images/<page>-NN.jpg`. |
 | `pictures[].mode/mask/sam_score` | With `layout+sam2`, `HybridPictureDetector.refine()` prompts SAM 2 with each box, clips the mask, and replaces `bbox_px` with the mask's tight bbox; the album saves an opaque JPEG crop + mask sidecar. Rejected/degenerate masks keep the layout rectangle. |
@@ -519,15 +587,21 @@ jq -r '.cards[] | .pictures[] | select(.text_block_ids | length == 0) | .id' vol
 
 ### Rendering in dsh-plaza's PureRef
 
-`dsh-plaza` implements the canvas consumer: its built-in **PureRef** view
-imports a card-model album when `cards.json` is clicked or dragged from the file
-explorer (implementation: dsh-plaza `docs/requirements/REQ-5.md`).
+`dsh-plaza` implements the canvas consumer: its built-in **Workbench/PureRef**
+view imports a card-model album via the top-bar **Open** file dialog (or
+drag/drop); implementation: dsh-plaza `docs/requirements/REQ-5.md` and
+`REQ-7.md`.
 
 - One isolated **CardBox** per card: in page mode, the page image, OCR
   text-block overlays from `text_blocks[].bbox_px`, picture overlays from
   `pictures[].bbox_px` (hybrid `mode: "sam2"` boxes get a teal style); in
   picture mode, the cropped illustration itself. Each box's footer shows the
-  card text and a caret to expand/collapse it.
+  **original** card text and a caret to expand/collapse it.
+- The right-side panel is the selected-node detail view. Its text area has a
+  global language selector with exactly the four supported locales (`en-US`,
+  `zh-Hans`, `ja-JP`, `es-ES`); choosing a locale shows
+  `translations[locale]` for whatever card is focused, or
+  "The language selected not available now" when that key is absent.
 - The board toolbar's **`T`** toggles OCR/picture overlays; card boxes can be
   selected, dragged, and deleted.
 - The tab record stores only layout (`albumPath`, `cardId`, page,

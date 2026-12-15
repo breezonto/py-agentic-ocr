@@ -188,7 +188,7 @@ text streams, artbooks as pictures with a little text. Each page becomes a
 normalised anchors that preserve the picture/text proximity. With
 `--cards picture`, the card unit becomes the **cropped illustration** (or a
 full-page fallback): one node per picture plus its associated text, ready for
-a canvas such as Plaza's PureRef.
+a canvas such as Plaza's Workbench (PureRef-style) view.
 
 ```bash
 pocr album "Akira Club … Vol 1.pdf" "Akira Club … Vol 2.pdf" \
@@ -239,6 +239,16 @@ How it works:
   with no accepted sub-picture get one node: the page-spanning layout proposal
   if there is one, otherwise the full page. This is the node mode for
   PureRef-style boards.
+- **Multilingual text** — OCR always fills `text` in the original language.
+  After cards are generated, `pocr album` automatically decides one global
+  `album.dominant_language` among `en-US`, `zh-Hans`, `ja-JP`, and `es-ES`
+  from all card text, so a piece that mixes languages still resolves to the
+  album's language. A post-generation translation pass (agent-driven, not
+  performed by `pocr`) may add `translations` keyed by those four locales
+  only: the dominant locale carries the original text and the other three
+  carry translations. Missing locale keys are unavailable and show
+  "The language selected not available now"; regenerating keeps a translation
+  only when the card/picture id and original text still match.
 
 Abridged `cards.json`:
 
@@ -268,7 +278,7 @@ paragraphs. The schema and the PureRef behaviour are in
 [docs/CARD_MODEL.md](docs/CARD_MODEL.md) and
 [docs/requirements/REQ-2.md](docs/requirements/REQ-2.md); the machine schema is
 [schema/card-model.schema.json](schema/card-model.schema.json). Plaza's
-built-in PureRef view imports `cards.json` directly.
+built-in Workbench/PureRef view imports `cards.json` directly.
 
 Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
 (render fallback), `--min-confidence 0.5`, `--det-limit-side-len 1280`,
@@ -290,15 +300,15 @@ bounding box ([REQ-7](docs/requirements/REQ-7.md)).
 ```json
 {"id": "p0130-02", "label": "image", "score": 0.54, "mode": "sam2",
  "bbox_px": [85, 558, 420, 1027], "anchor": [0.197, 0.5],
- "image": "images/0130-02.png", "mask": "images/0130-02-mask.png",
+ "image": "images/0130-02.jpg", "mask": "images/0130-02-mask.png",
  "sam_score": 0.92, "text": "第51回 …", "text_block_ids": ["b03"]}
 ```
 
-### Open the cards in Plaza's PureRef
+### Open the cards in Plaza's Workbench
 
-`dsh-plaza`'s built-in PureRef board reads this card model natively: click or
-drag an album's `cards.json` in the file explorer. Generate hybrid cards and
-open them:
+`dsh-plaza`'s built-in Workbench (PureRef-style) board reads this card model
+natively: use the top-bar **Open** searchable file dialog (or drag/drop) to
+open an album's `cards.json`. Generate hybrid cards and open them:
 
 ```bash
 uv sync --extra segmentation
@@ -307,22 +317,27 @@ pocr album "Akira Club … Vol 1.pdf" "Akira Club … Vol 2.pdf" \
   --lang japan --pictures layout+sam2 --cards picture
 ```
 
-Then in DSH: **Plaza → PureRef** → right-hand file explorer → click
+Then in DSH: **Plaza → Workbench** → **Open** → open
 `vol-1/cards.json` (and `vol-2/cards.json`; the second album starts a new grid
 to the right). Each card renders as an isolated **cropped illustration** box
 with an associated text footer; click the footer caret to expand/collapse the
-text. Pages without a detected sub-picture appear as a full-page node, so no
+original text. Pages without a detected sub-picture appear as a full-page node, so no
 page disappears from the board. Cards can be selected, dragged, and deleted;
 `cards.json` remains the source of truth for image paths and geometry. Page
 mode (the default) still renders page images with OCR text-block and teal
-`sam2` picture overlays, toggled by the board's **`T`** button.
+`sam2` picture overlays, toggled by the board's **`T`** button. The right-side
+detail panel has a global language selector with exactly the four supported
+locales (`en-US`, `zh-Hans`, `ja-JP`, `es-ES`) for the focused card; card
+footers always stay in the original language.
 
 The generated example under
 `/home/breezonto/workspace/dsh-workspace/assets/albums/akira-cards` has **464
 picture nodes** across 245 pages: 447 opaque JPEG crops (287 accepted
 sub-pictures plus 160 page-spanning fallback crops, cropped to the SAM-mask
 bounding box) and 17 full-page fallback nodes; 394 nodes carry associated OCR
-text.
+text. Both albums carry `album.dominant_language: "ja-JP"`; every text-bearing
+node has `translations` for the four supported locales, with `ja-JP` holding
+the unchanged original text.
 
 ## Performance (measured)
 
@@ -424,4 +439,5 @@ so it can run in a fresh environment. See
 | [docs/requirements/REQ-5.md](docs/requirements/REQ-5.md) | layout+sam2 hybrid: mask acceptance, fallback, crop results |
 | [docs/requirements/REQ-6.md](docs/requirements/REQ-6.md) | picture-card output: one node per crop, full-page fallback |
 | [docs/requirements/REQ-7.md](docs/requirements/REQ-7.md) | SAM 2 mask-bbox opaque crops (supersedes alpha-cutout crops) |
+| [docs/requirements/REQ-8.md](docs/requirements/REQ-8.md) | multilingual card text: `translations`, locale set, post-generation pass |
 | [evaluation/REPORT.md](evaluation/REPORT.md) | full-corpus evaluation: 245 pages, integrity, recall gap, crop quality, recommendations |
