@@ -30,6 +30,7 @@ pocr scan.png --json                      # stable JSON (schema_version 1)
 pocr doc.pdf --out out/                   # one <name>.json per input
 pocr paper.pdf --layout auto              # column-major order for two columns
 pocr album book.pdf --out out/album       # artbook: cards.json + album.md
+pocr album book.pdf --out out/album --pictures layout+sam2 --cards picture  # one node per crop
 pocr ./photos -r --format jsonl --quiet   # batch, one JSON object per line
 pocr info --json                          # versions, GPU, model cache
 pocr warmup                               # download models + GPU probe
@@ -44,6 +45,10 @@ For artbooks/albums (picture-heavy PDFs), use `pocr album` instead of
 embedded JPEG), clusters sparse OCR text into blocks with pixel boxes and
 normalised anchors, and writes `cards.json` (page cards) plus human-readable
 `album.md` with the images. Defaults: `--lang japan`, `--min-confidence 0.5`.
+Add `--cards picture` to make each accepted crop its own card/node (its image
+is the crop, its text is the associated caption, and `source_page` points back
+to the page); pages without a detected crop get a full-page fallback. That is
+the mode for PureRef-style boards.
 Add `--pictures layout` to also crop sub-pictures per page into `pictures[]`
 (PaddleOCR PP-DocLayout; coarse on dense collages — verify crops before relying
 on them).
@@ -53,7 +58,9 @@ It only segments inside the layout boxes it is given (no page-wide search), so
 it refines crops but does not improve recall; evaluation:
 `/home/breezonto/workspace/ocr/evaluation/REPORT.md`.
 Any album's `cards.json` can be opened in dsh-plaza's Plaza → PureRef view
-(click/drag it in the file explorer); hybrid pictures render as teal overlays.
+(click/drag it in the file explorer); page mode draws hybrid pictures as teal
+overlays, picture mode shows each crop as its own node with a text footer that
+expands/collapses.
 Card schema and field semantics:
 `/home/breezonto/workspace/ocr/docs/CARD_MODEL.md`.
 

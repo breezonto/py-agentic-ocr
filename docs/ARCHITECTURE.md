@@ -200,7 +200,9 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
 
 - **Picture unit** — one page = one embedded image in both AKIRA volumes, so a
   page is the card. If a page is not a single full-page JPEG (multi-image or
-  vector), it is rendered at `--dpi` and the whole page becomes the card.
+  vector), it is rendered at `--dpi` and the whole page becomes the card. With
+  `--cards picture`, the unit is the cropped illustration instead (page
+  fallback when no sub-picture is detected).
 - **Sub-pictures (Tier 2, `--pictures layout`)** — PP-DocLayout_plus-L proposes
   `image`/`figure` boxes; `filter_regions()` drops low-score, tiny, page-spanning
   (> 60 %) and duplicate proposals; crops are saved; `assign_text_blocks()`
@@ -217,6 +219,13 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
   but a 104-page recall gap versus Grounding DINO proposals. See
   [REQ-5](requirements/REQ-5.md) and
   [evaluation/REPORT.md](../evaluation/REPORT.md).
+- **Picture cards (`--cards picture`)** — after detection, each accepted
+  picture (and its SAM 2 mask, when present) becomes its own card: crop image,
+  associated `text`, `classification: "picture"`, plus page-relative
+  `bbox_px`/`anchor`/`source_page`. A page with no accepted sub-picture gets
+  its largest page-spanning layout proposal as a fallback crop, or the full
+  page when there is none. This is the one-node-per-illustration mode consumed
+  by Plaza's PureRef board.
 - **Text blocks** — OCR lines are merged by proximity: stacked lines when the
   vertical gap ≤ 1.5 × median line height and they overlap horizontally;
   side-by-side lines when the horizontal gap meets the same threshold with

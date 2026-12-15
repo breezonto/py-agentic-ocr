@@ -18,12 +18,14 @@ for label in ("ALBUM CARD ONE", "ALBUM CARD TWO"):
     image = Image.new("RGB", (800, 1000), "white")
     draw = ImageDraw.Draw(image)
     draw.text((60, 80), label, fill="black", font=font)
-    draw.rectangle((60, 200, 740, 900), outline="black", width=4)
+    draw.rectangle((60, 200, 740, 900), fill=(20, 40, 80), outline="black", width=4)
     pages.append(image)
 pages[0].save(sys.argv[1], save_all=True, append_images=pages[1:], resolution=200)
 PY
 
 "$POCR" album "$WORK/test.pdf" --out "$WORK/out" --lang en --min-confidence 0.3 -q
+"$POCR" album "$WORK/test.pdf" --out "$WORK/out-pictures" --lang en --min-confidence 0.3 \
+    --pictures layout --cards picture -q
 
 if .venv/bin/python -c "import jsonschema" 2>/dev/null; then
     PYTHON=(.venv/bin/python)
@@ -74,4 +76,36 @@ assert "ALBUM CARD ONE" in markdown and "ALBUM CARD TWO" in markdown
 assert '<a id="p0001">' in markdown
 assert (root / "index.md").exists()
 print("album test passed:", cards_path.relative_to(root))
+
+# Picture-card mode: each card is a cropped illustration, with a page fallback
+# when a page has no detected sub-picture.
+picture_root = pathlib.Path(sys.argv[1]).parent / "out-pictures"
+picture_path = next(picture_root.glob("*/cards.json"))
+picture_data = json.loads(picture_path.read_text(encoding="utf-8"))
+jsonschema.validate(picture_data, schema)
+assert picture_data["album"]["card_unit"] == "picture", picture_data["album"]
+assert len(picture_data["cards"]) == 2, len(picture_data["cards"])
+for card in picture_data["cards"]:
+    assert card["classification"] == "picture", card["id"]
+    assert card["image"]["source"] == "crop", card["image"]
+    assert card["image"]["path"] != "", card["id"]
+    assert (picture_path.parent / card["image"]["path"]).exists(), card["id"]
+    assert card["text"].strip(), card["id"]
+    assert card["text_blocks"] == [], card["id"]
+picture_markdown = next(picture_root.glob("*/album.md")).read_text(encoding="utf-8")
+assert "## Picture p0001-01 (page 1)" in picture_markdown, picture_markdown[:400]
+
+from pocr.album import _build_picture_cards
+
+fallback = _build_picture_cards([{
+    "id": "p0009", "page": 9, "classification": "artwork",
+    "image": {"path": "images/0009.jpg", "width": 800, "height": 1000,
+              "source": "embedded", "dpi": 200.0},
+    "bbox_pt": [0.0, 0.0, 288.0, 360.0], "text": "page text",
+    "pictures": [], "text_blocks": [],
+    "stats": {"lines": 1, "blocks": 1, "text_area_ratio": 0.01},
+}])
+assert fallback[0]["id"] == "p0009" and fallback[0]["label"] == "page", fallback
+assert fallback[0]["classification"] == "picture" and fallback[0]["fallback"], fallback
+assert fallback[0]["text"] == "page text", fallback
 PY

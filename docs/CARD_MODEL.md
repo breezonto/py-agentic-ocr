@@ -46,6 +46,12 @@ When a page contains several isolated illustrations, `--pictures layout` adds an
 optional `pictures[]` array of cropped sub-pictures, each with its own
 captions. The page card stays the parent and remains the fallback.
 
+`--cards picture` flips the card unit: **the card is the cropped illustration**
+(or, when a page has no detected sub-picture, a full-page fallback), and the
+page is represented by the `source_page` field and `bbox_px`. This is the mode
+to use when importing cards into a canvas such as Plaza's PureRef, where each
+node should be one picture plus its associated text.
+
 ### Why page-level cards?
 
 In the source PDFs, a page *is* one embedded JPEG scan; that object defines the
@@ -65,7 +71,7 @@ contains: one picture, its caption text, and where that text sits.
   "schema_version": 1,
   "kind": "artbook-cards",
   "album": { … metadata … },
-  "cards": [ … one per page, in page order … ]
+  "cards": [ … one per page, or one per cropped picture with --cards picture … ]
 }
 ```
 
@@ -92,8 +98,10 @@ The album object:
 }
 ```
 
-- `pages` counts pages **processed** (so it equals `len(cards)`); when `--limit`
-  is used it is the limited count, not the PDF's total.
+- `pages` counts pages **processed** (in page mode it equals `len(cards)`; in
+  picture mode one page can yield several cards); when `--limit` is used it is
+  the limited count, not the PDF's total.
+- `card_unit` is `"page"` or `"picture"` and records which card unit was emitted.
 - `source` is an absolute path recorded at generation time; it is provenance,
   not a portable link.
 - `generated_at` is UTC ISO-8601.
@@ -155,13 +163,13 @@ A page with no detected text is the same shape with `text: ""`,
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | string, `^p[0-9]{4,}$` | yes | Stable identifier within the album: `p` + page padded to 4 digits (`p0001`). Use it as the canonical key, not the array index. |
+| `id` | string, `^p[0-9]{4,}(?:-[0-9]{2,})?$` | yes | Stable identifier within the album: `p0001` for a page/full-page card, `p0001-02` for the second cropped picture on page 1. Use it as the canonical key, not the array index. |
 | `page` | integer ≥ 1 | yes | 1-based page number in the source PDF. |
-| `classification` | enum | yes | `artwork` (no text), `text` (≥ 20 lines or ≥ 15 % text area), otherwise `captioned`. Evaluated in that order. |
+| `classification` | enum | yes | `artwork` (no text), `text` (≥ 20 lines or ≥ 15 % text area), otherwise `captioned`; `picture` in picture-card mode. Evaluated in that order for page cards. |
 | `image` | object | yes | The picture (see 4.2). |
-| `bbox_pt` | `[x0, y0, x1, y1]` numbers | yes | The page rectangle in **PDF points**, normally `[0, 0, width_pt, height_pt]`. Resolution-independent. |
+| `bbox_pt` | `[x0, y0, x1, y1]` numbers | yes | The page rectangle in **PDF points**, normally `[0, 0, width_pt, height_pt]`; for picture cards, the crop rectangle. Resolution-independent. |
 | `text` | string | yes | All block texts joined with a blank line (`"\n\n"`); empty when no text. This is the convenience field for search/embedding. |
-| `text_blocks` | array | yes | Spatially clustered OCR text (see 4.3); sorted top-to-bottom, left-to-right by block bbox. |
+| `text_blocks` | array | yes | Spatially clustered OCR text (see 4.3); sorted top-to-bottom, left-to-right by block bbox. Picture cards carry no page-level overlays, so this is empty and the text is in `text`. |
 | `stats` | object | yes | Derived numbers (see 4.5). |
 | `neighbors` | object | yes | `{prev, next}` card ids or `null` at the ends. |
 
@@ -171,7 +179,7 @@ A page with no detected text is the same shape with `text: ""`,
 |---|---|---|
 | `path` | string | Image path **relative to the album directory** (the directory containing `cards.json`), e.g. `images/0001.jpg`. |
 | `width`, `height` | integer ≥ 1 | Pixel dimensions of the actual file. |
-| `source` | `embedded` \| `render` | `embedded`: the PDF's own JPEG was copied byte-for-byte. `render`: the page was rasterised at `--dpi` because it was not a single full-page JPEG (vector pages, multiple images). |
+| `source` | `embedded` \| `render` \| `crop` | `embedded`: the PDF's own JPEG was copied byte-for-byte. `render`: the page was rasterised at `--dpi` because it was not a single full-page JPEG (vector pages, multiple images). `crop`: a picture cropped from that page image. |
 | `dpi` | number \| null | Effective resolution: `width / (page_width_pt / 72)`. For the AKIRA scans this is 300. |
 
 ### 4.3 `text_block`
@@ -256,6 +264,60 @@ picture the layout detector missed cannot be recovered by the refiner. The
 [full-corpus evaluation](../evaluation/REPORT.md) measured this as a 104-page
 recall gap that only a proposal source (Grounding DINO) recovered.
 
+### 4.7 Picture cards (`--cards picture`)
+
+With `--cards picture`, the card list is **flat over illustrations**: every
+accepted `pictures[]` entry becomes a card whose `image` is the crop and whose
+`text` is its associated caption text. The page card is not emitted; instead
+`source_page`, `bbox_px`, and `anchor` point back to the source page. A page
+with no accepted sub-picture still gets one node: the largest page-spanning
+layout proposal if the detector offered one, otherwise the full page. That
+fallback keeps text-only and missed-panel pages visible on a board instead of
+dropping them.
+
+```json
+{
+  "id": "p0042-01",
+  "page": 42,
+  "classification": "picture",
+  "image": {"path": "images/0042-01.png", "width": 1042, "height": 938,
+            "source": "crop", "dpi": 300.0},
+  "bbox_pt": [22.8, 128.2, 291.0, 353.3],
+  "bbox_px": [95, 558, 435, 1022],
+  "anchor": [0.207, 0.4984],
+  "label": "image",
+  "mode": "sam2",
+  "score": 0.71,
+  "sam_score": 0.94,
+  "mask": "images/0042-01-mask.png",
+  "text": "第51回\nHIROOTOMO'S\n…",
+  "text_block_ids": ["b02", "b03"],
+  "text_blocks": [],
+  "stats": {"lines": 3, "blocks": 2, "text_area_ratio": 0.0},
+  "neighbors": {"prev": "p0041-02", "next": "p0042-02"},
+  "source_page": "p0042"
+}
+```
+
+Picture-card additions (all optional except `mode` for detected crops):
+
+| Field | Description |
+|---|---|
+| `bbox_px` | Crop rectangle in **source-page** image pixels (same as the parent picture's `bbox_px`). |
+| `anchor` | Normalised crop centre on the source page. |
+| `source_page` | Parent page card id, e.g. `p0042`. |
+| `label` / `mode` / `score` | Detector label, crop method (`layout`/`sam2`), and detector confidence. |
+| `mask` / `sam_score` | Present for `sam2` crops. |
+| `text_block_ids` | Source-page text blocks assigned to the picture. |
+| `fallback` | `true` for a page-spanning crop or full-page fallback. |
+
+The image itself is the crop, so `text_blocks` is empty and `bbox_pt` is the
+crop rectangle in PDF points. `stats.lines`/`stats.blocks` count the associated
+source text blocks; `stats.text_area_ratio` is `0.0` because their bboxes are
+page-relative and no longer describe this crop. A full-page fallback uses the
+page id (`p0042`), `label: "page"`, `mode: "page"`, the page image as `image`,
+and the page's original stats.
+
 ---
 
 ## 5. Coordinate systems
@@ -280,6 +342,11 @@ PDF points (page media box)                 image pixels
   lines can be drawn.
 - **Anchors** are normalised pixel centres — resolution-independent *and*
   tied to the visual content, which is what a canvas needs.
+
+Picture cards use **source-page pixels** for `bbox_px`/`anchor`/`bbox_pt` and
+the crop's own pixel dimensions for `image.width`/`image.height`. That keeps
+the crop traceable to the page while the image itself is self-contained.
+`text_blocks` is empty, so there is no text geometry on a picture card.
 
 All three use a **top-left origin**, x to the right, y downwards.
 
@@ -321,8 +388,9 @@ Order: `top` → `bottom` → `left` → `right` → `center`.
 
 ## 6. Invariants
 
-Consumers may rely on these; the generator holds them by construction and the
-schema encodes most of them.
+Consumers may rely on these in **page mode** (the default); the generator holds
+them by construction and the schema encodes most of them. Picture-mode
+invariants follow the list.
 
 1. `schema_version == 1` and `kind == "artbook-cards"`.
 2. `album.cards == len(cards)` and `album.pages == len(cards)` (processed
@@ -354,6 +422,19 @@ schema encodes most of them.
     the image alpha equals the mask.
 18. `pictures[].mode` is absent only for legacy outputs; new album runs always
     set it.
+19. Picture mode sets `album.card_unit == "picture"`. Every card has
+    `classification == "picture"`, empty `text_blocks`, and a `source_page`.
+20. Picture cards with ids `pNNNN-NN` have `image.source == "crop"`, an image
+    whose real size is `image.width × image.height`, and `bbox_px` inside the
+    source page; `image` is the crop of that rectangle. Cards with id `pNNNN`
+    are full-page fallbacks (`label: "page"`, `mode: "page"`, image = page).
+21. Picture mode emits at least one card per processed page, in page order;
+    cards on the same page follow the detector's order. `neighbors` link the
+    emitted picture cards (not source pages).
+22. A picture card's `text` is the picture's associated text (or the page text
+    for a full-page fallback), and `text_block_ids` reference the source page's
+    blocks. `stats.lines`/`stats.blocks` count those blocks; `text_area_ratio`
+    is `0.0` for crops and the page value for a full-page fallback.
 
 Uniqueness of ids is not expressible in JSON Schema; it holds because ids are
 derived from page numbers and pages are processed once.
@@ -403,13 +484,15 @@ ranges.
 | `neighbors` | Second pass after all cards exist. |
 | `pictures[]` | `LayoutPictureDetector` proposes regions, `filter_regions()` drops small/large/low-score/overlapping boxes, `assign_text_blocks()` attaches captions, and crops are saved as `images/<page>-NN.jpg`. |
 | `pictures[].mode/mask/sam_score` | With `layout+sam2`, `HybridPictureDetector.refine()` prompts SAM 2 with each box, clips the mask, and the album saves an RGBA PNG + mask sidecar; rejected masks keep the rectangle. |
+| `--cards picture` | `_build_picture_cards()` projects every picture into a card (crop image + `text`); a page with no accepted picture gets its largest page-spanning proposal, else one full-page card. |
 
 ---
 
 ## 9. Consuming the model
 
 Load `cards.json` next to `images/`; resolve image paths against the JSON's
-directory. Some useful `jq` queries:
+directory. The queries below target page mode; in picture mode iterate
+`.cards[]` directly (the crop is `image` and its text is `text`).
 
 ```bash
 # card inventory: id, page, classification, line count
@@ -437,9 +520,11 @@ jq -r '.cards[] | .pictures[] | select(.text_block_ids | length == 0) | .id' vol
 imports a card-model album when `cards.json` is clicked or dragged from the file
 explorer (implementation: dsh-plaza `docs/requirements/REQ-5.md`).
 
-- One isolated **CardBox** per card: page image, OCR text-block overlays from
-  `text_blocks[].bbox_px`, picture overlays from `pictures[].bbox_px` (hybrid
-  `mode: "sam2"` boxes get a teal style), and the card text as a footer.
+- One isolated **CardBox** per card: in page mode, the page image, OCR
+  text-block overlays from `text_blocks[].bbox_px`, picture overlays from
+  `pictures[].bbox_px` (hybrid `mode: "sam2"` boxes get a teal style); in
+  picture mode, the cropped illustration itself. Each box's footer shows the
+  card text and a caret to expand/collapse it.
 - The board toolbar's **`T`** toggles OCR/picture overlays; card boxes can be
   selected, dragged, and deleted.
 - The tab record stores only layout (`albumPath`, `cardId`, page,
@@ -448,11 +533,12 @@ explorer (implementation: dsh-plaza `docs/requirements/REQ-5.md`).
 - A second album starts a new grid to the right; re-importing the same album is
   deduplicated by album path + card id.
 
-Hybrid output is directly usable: `pocr album … --pictures layout+sam2` writes
-`cards.json` with `pictures[].mode = "sam2"`, and PureRef renders the page image
-with those picture boxes overlaid. The alpha crops/masks in `images/` are still
-available for consumers that want the isolated pixels rather than the page
-context.
+For a board of individual illustrations, generate with
+`pocr album … --pictures layout+sam2 --cards picture`: every PureRef node is
+then a cropped illustration (with a full-page fallback when no sub-picture was
+detected) and its associated text. Page-mode output remains available for
+consumers that want the page context plus picture boxes; the alpha crops/masks
+in `images/` are present in both modes.
 
 ---
 

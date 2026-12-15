@@ -29,6 +29,8 @@ fetched on demand — see [docs/MODELS.md](docs/MODELS.md).
 - **Album mode** — `pocr album` is a separate pipeline for picture-heavy PDFs
   (artbooks, albums, art collections): page pictures plus sparse captions
   become a card model (`cards.json`) and human-readable markdown (`album.md`).
+  `--cards picture` turns each cropped illustration into its own card/node
+  instead of one card per page.
 - **Stable JSON contract** — `schema_version: 1`, per-page dimensions, joined
   text, per-line text/score/box, and timings, so agents can reason about
   confidence and geometry instead of scraping text.
@@ -183,7 +185,10 @@ preferred for large batches and streaming consumers.
 `pocr album` is deliberately **separate from `pocr run`**: articles are read as
 text streams, artbooks as pictures with a little text. Each page becomes a
 **card** — the page picture plus its OCR text blocks, with pixel boxes and
-normalised anchors that preserve the picture/text proximity.
+normalised anchors that preserve the picture/text proximity. With
+`--cards picture`, the card unit becomes the **cropped illustration** (or a
+full-page fallback): one node per picture plus its associated text, ready for
+a canvas such as Plaza's PureRef.
 
 ```bash
 pocr album "Akira Club … Vol 1.pdf" "Akira Club … Vol 2.pdf" \
@@ -196,9 +201,9 @@ Output per album:
 outputs/akira/
 ├── index.md                  # album index and counts
 ├── vol-1/
-│   ├── album.md              # human-readable: image + captions per page
+│   ├── album.md              # human-readable: image + captions
 │   ├── cards.json            # card model (schema_version 1)
-│   └── images/0001.jpg …     # one picture per page
+│   └── images/0001.jpg …     # page scans plus cropped pictures/masks
 └── vol-2/…
 ```
 
@@ -224,6 +229,15 @@ How it works:
   the mask is weak. SAM only segments **inside the proposed boxes**; it never
   searches the page, so detection is unchanged and recall is inherited from
   Tier 2 (see the [evaluation](evaluation/REPORT.md)).
+- **Picture cards (`--cards picture`)** — emit one card per cropped picture,
+  with the crop's own `image` (`source: "crop"`, its width/height), its
+  associated OCR `text`, and a `classification` of `picture`. Cards keep
+  `source_page`, page-pixel `bbox_px`, and the detector `label`/`mode`
+  (`layout`/`sam2`) as additive fields; their `text_blocks` is empty because
+  the crop is already the picture and the footer only needs its text. Pages
+  with no accepted sub-picture get one node: the page-spanning layout proposal
+  if there is one, otherwise the full page. This is the node mode for
+  PureRef-style boards.
 
 Abridged `cards.json`:
 
@@ -259,7 +273,8 @@ Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
 (render fallback), `--min-confidence 0.5`, `--det-limit-side-len 1280`,
 `--pictures none|layout|layout+sam2|sam2|grounding`, `--picture-model PP-DocLayout_plus-L`,
 `--picture-min-score 0.3`, `--picture-min-area 0.02`, `--picture-max-area 0.60`,
-`--hybrid-mask-min-score 0.5`, `--device`, `--no-fallback`, `--json`, `-q`.
+`--cards page|picture`, `--hybrid-mask-min-score 0.5`, `--device`,
+`--no-fallback`, `--json`, `-q`.
 
 **Experimental on `fzb/segmentation`:** `--pictures layout+sam2` (hybrid,
 recommended when masks/alpha crops matter), `--pictures sam2` (automatic masks)
@@ -287,19 +302,24 @@ open them:
 uv sync --extra segmentation
 pocr album "Akira Club … Vol 1.pdf" "Akira Club … Vol 2.pdf" \
   --out /home/breezonto/workspace/dsh-workspace/assets/albums/akira-cards \
-  --lang japan --pictures layout+sam2
+  --lang japan --pictures layout+sam2 --cards picture
 ```
 
 Then in DSH: **Plaza → PureRef** → right-hand file explorer → click
 `vol-1/cards.json` (and `vol-2/cards.json`; the second album starts a new grid
-to the right). Each card renders as an isolated page box with its page image,
-OCR text-block overlays, teal `sam2` picture overlays, and caption footer. The
-board's **`T`** toggles overlays; cards can be selected, dragged, and deleted.
-`cards.json` remains the source of truth for image paths and geometry.
+to the right). Each card renders as an isolated **cropped illustration** box
+with an associated text footer; click the footer caret to expand/collapse the
+text. Pages without a detected sub-picture appear as a full-page node, so no
+page disappears from the board. Cards can be selected, dragged, and deleted;
+`cards.json` remains the source of truth for image paths and geometry. Page
+mode (the default) still renders page images with OCR text-block and teal
+`sam2` picture overlays, toggled by the board's **`T`** button.
 
 The generated example under
-`/home/breezonto/workspace/dsh-workspace/assets/albums/akira-cards` has 245
-cards and 287 `sam2` pictures.
+`/home/breezonto/workspace/dsh-workspace/assets/albums/akira-cards` has **464
+picture nodes** across 245 pages: 447 cropped illustrations (287 accepted
+sub-pictures plus 160 page-spanning fallback crops) and 17 full-page fallback
+nodes; 394 nodes carry associated OCR text.
 
 ## Performance (measured)
 
@@ -313,6 +333,7 @@ On this machine: RTX 3060 Laptop (6 GB VRAM), WSL2, PP-OCRv6 medium det+rec.
 | 22-page two-column paper PDF @ 200 DPI | ~64 s total (~2.9 s/page), 2,660 lines |
 | Gutter detection (`--layout auto`) | < 1 ms per page, no extra model |
 | Artbook album mode, 245 pages (2 volumes) | ~119 s total (~0.48 s/page), 180 MB images |
+| Picture-card mode, same 245 pages (`--cards picture`) | ~316 s total (~1.3 s/page), 464 nodes, 738 MB |
 | GPU utilisation during inference (sampled) | ~51 %, ~2.1 GB VRAM |
 | Disk | `.venv` 6.7 GB (bundled CUDA), models 133 MB |
 
@@ -374,12 +395,14 @@ so it can run in a fresh environment. See
 - **No page parallelism.** Pages are processed sequentially in one process;
   lower `--pdf-dpi` for throughput.
 - **Album cards are page-level by default.** `--pictures layout` adds cropped
-  sub-pictures, but the detector is document-oriented: on dense collages it can
-  merge or miss panels (a 7-panel test page yielded 5 full + 1 partial crops).
+  sub-pictures, and `--cards picture` promotes each crop to its own node, but
+  the detector is document-oriented: on dense collages it can merge or miss
+  panels (a 7-panel test page yielded 5 full + 1 partial crops).
   `layout+sam2` refines the mask inside each box but cannot recover a missed
   panel — the full-corpus evaluation found 104 illustrated pages that layout
-  missed entirely and Grounding DINO recovered. Text printed inside artwork
-  remains visible and repeated as OCR text.
+  missed entirely and Grounding DINO recovered. Picture mode's full-page
+  fallback keeps those pages on the board rather than dropping them. Text
+  printed inside artwork remains visible and repeated as OCR text.
 - The upstream `paddleocr` binary also exists in `.venv/bin/paddleocr`
   (`doc2md` for Office documents, `api` for the cloud service).
 
@@ -396,4 +419,5 @@ so it can run in a fresh environment. See
 | [docs/requirements/REQ-3.md](docs/requirements/REQ-3.md) | sub-picture extraction (Tier 2 layout detector): filters, association, limits |
 | [docs/requirements/REQ-4.md](docs/requirements/REQ-4.md) | Tier 3 experiment (SAM 2 / Grounding DINO): metrics, findings, recommendation |
 | [docs/requirements/REQ-5.md](docs/requirements/REQ-5.md) | layout+sam2 hybrid: mask acceptance, fallback, crop results |
+| [docs/requirements/REQ-6.md](docs/requirements/REQ-6.md) | picture-card output: one node per crop, full-page fallback |
 | [evaluation/REPORT.md](evaluation/REPORT.md) | full-corpus evaluation: 245 pages, integrity, recall gap, crop quality, recommendations |

@@ -4,9 +4,12 @@ Design notes
 ------------
 Artbooks are picture-oriented: pages are usually one full-page scan, text is
 sparse (captions, cover copy, colophons), and there is no text layer. The
-card model therefore treats **a page as a card**: the extracted page image is
-the asset, and OCR text blocks are attached to it with their pixel boxes and
-normalised anchors, preserving the picture/text proximity.
+default card model treats **a page as a card**: the extracted page image is the
+asset, and OCR text blocks are attached to it with their pixel boxes and
+normalised anchors, preserving the picture/text proximity. With
+`--cards picture`, the model instead emits **one card per cropped picture**
+(full-page fallback when nothing was detected), which is the node shape a
+canvas such as dsh-plaza's PureRef consumes.
 
 Page images are taken from the PDF's embedded JPEG when one image covers the
 page (these books are 1:1 scans), so no rasterisation loss or render cost is
@@ -19,9 +22,9 @@ The output is deliberately self-contained per album:
         cards.json
         images/0001.jpg ...
 
-Cards are keyed by page and expose stable ids (`p0001`) and neighbour links so a
-future canvas (e.g. dsh-plaza's PureRef view) can lay them out without re-parsing
-the markdown. That integration is not implemented here.
+Cards expose stable ids (`p0001`, or `p0001-01` for a crop) and neighbour links
+so a canvas (e.g. dsh-plaza's PureRef view) can lay them out without re-parsing
+the markdown.
 """
 
 from __future__ import annotations
@@ -188,6 +191,105 @@ def _image_relative(path: Path, album_dir: Path) -> str:
 # ------------------------------------------------------------------- pipeline
 
 
+def _picture_card_from_page(
+    page_card: dict[str, Any],
+    picture: dict[str, Any],
+) -> dict[str, Any]:
+    """Turn a page's cropped picture into its own card.
+
+    The picture card keeps the crop's own image geometry and associated text.
+    Page-relative geometry lives in additive fields (`bbox_px`, `source_page`)
+    so the crop stays self-describing without borrowing the page's overlays.
+    """
+    page_image = page_card["image"]
+    page_bbox = page_card["bbox_pt"]
+    crop = picture["bbox_px"]
+    width = max(1, int(round(crop[2] - crop[0])))
+    height = max(1, int(round(crop[3] - crop[1])))
+    scale_x = (page_bbox[2] - page_bbox[0]) / max(1, page_image["width"])
+    scale_y = (page_bbox[3] - page_bbox[1]) / max(1, page_image["height"])
+
+    owned_ids = set(picture.get("text_block_ids") or [])
+    source_blocks = [
+        block for block in page_card["text_blocks"] if block.get("id") in owned_ids
+    ]
+    card: dict[str, Any] = {
+        "id": picture["id"],
+        "page": page_card["page"],
+        "classification": "picture",
+        "image": {
+            "path": picture["image"],
+            "width": width,
+            "height": height,
+            "source": "crop",
+            "dpi": page_image.get("dpi"),
+        },
+        "bbox_pt": [
+            round(page_bbox[0] + crop[0] * scale_x, 2),
+            round(page_bbox[1] + crop[1] * scale_y, 2),
+            round(page_bbox[0] + crop[2] * scale_x, 2),
+            round(page_bbox[1] + crop[3] * scale_y, 2),
+        ],
+        "bbox_px": crop,
+        "anchor": picture["anchor"],
+        "label": picture["label"],
+        "mode": picture["mode"],
+        "score": picture["score"],
+        "text": picture["text"],
+        "text_block_ids": picture["text_block_ids"],
+        "text_blocks": [],
+        "stats": {
+            "lines": sum(len(block.get("lines") or []) for block in source_blocks),
+            "blocks": len(source_blocks),
+            "text_area_ratio": 0.0,
+        },
+        "neighbors": {},
+        "source_page": page_card["id"],
+    }
+    if "mask" in picture:
+        card["mask"] = picture["mask"]
+    if "sam_score" in picture:
+        card["sam_score"] = picture["sam_score"]
+    if picture.get("fallback"):
+        card["fallback"] = True
+    return card
+
+
+def _page_picture_card(page_card: dict[str, Any]) -> dict[str, Any]:
+    """Represent a page with no detected sub-picture as one full-page card."""
+    image = page_card["image"]
+    card: dict[str, Any] = {
+        "id": page_card["id"],
+        "page": page_card["page"],
+        "classification": "picture",
+        "image": image,
+        "bbox_pt": page_card["bbox_pt"],
+        "bbox_px": [0, 0, image["width"], image["height"]],
+        "anchor": [0.5, 0.5],
+        "label": "page",
+        "mode": "page",
+        "text": page_card["text"],
+        "text_blocks": [],
+        "stats": dict(page_card["stats"]),
+        "neighbors": {},
+        "source_page": page_card["id"],
+        "fallback": True,
+    }
+    return card
+
+
+def _build_picture_cards(page_cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Emit one node per cropped picture, with a full-page fallback per page."""
+    cards: list[dict[str, Any]] = []
+    for page_card in page_cards:
+        pictures = page_card.get("pictures") or []
+        if pictures:
+            cards.extend(_picture_card_from_page(page_card, picture) for picture in pictures)
+        else:
+            cards.append(_page_picture_card(page_card))
+    return cards
+
+
 def process_album(
     source: Path,
     out_root: Path,
@@ -200,6 +302,7 @@ def process_album(
     picture_min_area: float = 0.02,
     picture_max_area: float = 0.60,
     picture_min_score: float = 0.3,
+    card_unit: str = "page",
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Process one PDF into `<out_root>/<slug>/{album.md,cards.json,images/}`."""
@@ -214,7 +317,7 @@ def process_album(
     try:
         total = len(document)
         pages = total if limit is None else min(limit, total)
-        cards: list[dict[str, Any]] = []
+        page_cards: list[dict[str, Any]] = []
         for index in range(pages):
             page = document[index]
             page_width, page_height = page.get_size()
@@ -248,6 +351,24 @@ def process_album(
                     max_area=picture_max_area,
                     min_score=picture_min_score,
                 )
+                fallback_picture = False
+                if card_unit == "picture" and not regions:
+                    # A page-spanning illustration is filtered out in page mode
+                    # (it would duplicate the page image). In picture mode it is
+                    # exactly the crop we want, so recover the largest such
+                    # layout proposal as a fallback illustration.
+                    relaxed = filter_regions(
+                        proposals,
+                        image_width,
+                        image_height,
+                        allowed_labels=getattr(detector, "allowed_labels", None),
+                        min_area=picture_min_area,
+                        max_area=1.0,
+                        min_score=picture_min_score,
+                    )
+                    if relaxed:
+                        regions = [max(relaxed, key=lambda region: region.area)]
+                        fallback_picture = True
                 refine = getattr(detector, "refine", None)
                 if refine is not None:
                     regions = refine(target, regions)
@@ -294,9 +415,11 @@ def process_album(
                     if mode == "sam2":
                         picture["sam_score"] = round(region.mask_score or 0.0, 4)
                         picture["mask"] = _image_relative(mask_path, album_dir)
+                    if fallback_picture:
+                        picture["fallback"] = True
                     pictures.append(picture)
 
-            cards.append(
+            page_cards.append(
                 {
                     "id": f"p{index + 1:04d}",
                     "page": index + 1,
@@ -327,6 +450,7 @@ def process_album(
     finally:
         document.close()
 
+    cards = page_cards if card_unit == "page" else _build_picture_cards(page_cards)
     for position, card in enumerate(cards):
         card["neighbors"] = {
             "prev": cards[position - 1]["id"] if position > 0 else None,
@@ -340,6 +464,7 @@ def process_album(
         "volume": int(volume_match.group(1)) if volume_match else None,
         "pages": pages,
         "cards": len(cards),
+        "card_unit": card_unit,
         "lang": engine.lang,
         "min_confidence": min_confidence,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -362,10 +487,11 @@ def process_album(
         "source": str(source),
         "pages": pages,
         "cards": len(cards),
+        "card_unit": card_unit,
         "with_text": sum(1 for card in cards if card["text"]),
-        "text_pages": sum(1 for card in cards if card["classification"] == "text"),
-        "pictures": sum(len(card["pictures"]) for card in cards),
-        "pages_with_pictures": sum(1 for card in cards if card["pictures"]),
+        "text_pages": sum(1 for card in page_cards if card["classification"] == "text"),
+        "pictures": sum(len(card["pictures"]) for card in page_cards),
+        "pages_with_pictures": sum(1 for card in page_cards if card["pictures"]),
         "images": pages,
         "elapsed_s": round(time.perf_counter() - started, 1),
     }
@@ -385,6 +511,24 @@ def _write_markdown(album_dir: Path, album: dict[str, Any], cards: list[dict[str
     for card in cards:
         out.append(f'<a id="{card["id"]}"></a>')
         out.append("")
+        if card["classification"] == "picture":
+            label = card.get("label") or "picture"
+            out.append(
+                f'<!-- pocr-card id={card["id"]} classification=picture '
+                f'page={card["page"]} label={label} source_page={card.get("source_page", "")} -->'
+            )
+            out.append("")
+            out.append(f"## Picture {card['id']} (page {card['page']})")
+            out.append("")
+            out.append(f"![{card['id']}]({card['image']['path']})")
+            out.append("")
+            if card["text"]:
+                for line in card["text"].splitlines():
+                    out.append(f"> {line}")
+                out.append("")
+            out.append("---")
+            out.append("")
+            continue
         out.append(
             f'<!-- pocr-card id={card["id"]} classification={card["classification"]} '
             f'blocks={len(card["text_blocks"])} pictures={len(card["pictures"])} -->'
@@ -451,9 +595,9 @@ def write_index(out_root: Path, summaries: list[dict[str, Any]]) -> Path:
         f"generated by pocr {__version__}",
         "",
         "Each album has `album.md` (human-readable) and `cards.json` "
-        "(picture-oriented card model with text anchors).",
+        "(card model; one card per page or, with `--cards picture`, per crop).",
         "",
-        "| Album | Pages | Cards | Pages with text | Pictures |",
+        "| Album | Pages | Cards | Cards with text | Pictures |",
         "|---|---|---|---|---|",
         *rows,
         "",

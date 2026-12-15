@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://py-agentic-ocr.local/schema/card-model.schema.json",
   "title": "pocr artbook card model",
-  "description": "Picture-oriented page cards produced by `pocr album`. One card per PDF page: the page image plus the OCR text blocks attached to it, with pixel boxes and normalised anchors preserving picture/text proximity.",
+  "description": "Picture-oriented cards produced by `pocr album`. Page mode has one card per PDF page; picture mode has one card per cropped illustration (with a full-page fallback). Each card carries its image, OCR text, anchor, and optional sub-picture geometry.",
   "type": "object",
   "required": ["schema_version", "kind", "album", "cards"],
   "properties": {
@@ -17,7 +17,7 @@
     "album": { "$ref": "#/$defs/album" },
     "cards": {
       "type": "array",
-      "description": "One card per processed page, in page order.",
+      "description": "Page cards or picture cards, in page/picture order.",
       "items": { "$ref": "#/$defs/card" }
     }
   },
@@ -54,8 +54,12 @@
           "minimum": 1,
           "description": "Volume number parsed from the filename, or null."
         },
-        "pages": { "type": "integer", "minimum": 0, "description": "Pages processed (equals cards unless --limit was used)." },
+        "pages": { "type": "integer", "minimum": 0, "description": "Pages processed (equals cards in page mode; --limit restricts both)." },
         "cards": { "type": "integer", "minimum": 0, "description": "Number of cards emitted; equals len(cards)." },
+        "card_unit": {
+          "enum": ["page", "picture"],
+          "description": "What cards[] contains: one card per page, or one per cropped picture (reported only by --cards)."
+        },
         "lang": { "type": "string", "description": "PaddleOCR language used (e.g. japan)." },
         "min_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "generated_at": { "type": "string", "description": "UTC ISO-8601 timestamp." },
@@ -80,8 +84,8 @@
         "width": { "type": "integer", "minimum": 1 },
         "height": { "type": "integer", "minimum": 1 },
         "source": {
-          "enum": ["embedded", "render"],
-          "description": "embedded = the PDF's own JPEG copied byte-for-byte; render = page rasterised at --dpi."
+          "enum": ["embedded", "render", "crop"],
+          "description": "embedded = the PDF's own JPEG copied byte-for-byte; render = page rasterised at --dpi; crop = picture cropped from that page image."
         },
         "dpi": {
           "type": ["number", "null"],
@@ -209,18 +213,51 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^p[0-9]{4,}$",
-          "description": "Stable card id within the album, e.g. p0001 (page 1)."
+          "pattern": "^p[0-9]{4,}(?:-[0-9]{2,})?$",
+          "description": "Stable card id within the album: p0001 for a page/full-page card, p0001-02 for the second cropped picture on page 1."
         },
         "page": { "type": "integer", "minimum": 1, "description": "1-based page number." },
         "classification": {
-          "enum": ["artwork", "captioned", "text"],
-          "description": "artwork = no text; text = >=20 lines or >=15% text area; otherwise captioned."
+          "enum": ["artwork", "captioned", "text", "picture"],
+          "description": "artwork = no text; text = >=20 lines or >=15% text area; otherwise captioned; picture = a cropped illustration or full-page fallback node."
         },
         "image": { "$ref": "#/$defs/image" },
         "bbox_pt": {
           "allOf": [{ "$ref": "#/$defs/box4" }],
-          "description": "Page rectangle in PDF points, normally [0, 0, page_width, page_height]."
+          "description": "Page rectangle in PDF points normally [0, 0, page_width, page_height]; for a picture card, the crop rectangle in PDF points."
+        },
+        "bbox_px": {
+          "allOf": [{ "$ref": "#/$defs/box4" }],
+          "description": "Picture cards: crop rectangle in source-page image pixels."
+        },
+        "anchor": {
+          "description": "Picture cards: normalised centre of the crop on its source page.",
+          "type": "array",
+          "prefixItems": [
+            { "type": "number", "minimum": 0, "maximum": 1 },
+            { "type": "number", "minimum": 0, "maximum": 1 }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "label": { "type": "string", "description": "Picture cards: detector label or 'page' for a fallback." },
+        "mode": {
+          "enum": ["layout", "sam2", "page"],
+          "description": "Picture cards: proposal/mask method; page marks a full-page fallback."
+        },
+        "score": { "type": "number", "minimum": 0, "maximum": 1, "description": "Picture cards: detector confidence." },
+        "sam_score": { "type": "number", "minimum": 0, "maximum": 1, "description": "Picture cards: SAM 2 mask quality score." },
+        "mask": { "type": "string", "description": "Picture cards: grayscale SAM 2 mask path relative to the album directory." },
+        "source_page": { "type": "string", "pattern": "^p[0-9]{4,}$", "description": "Picture cards: the page card this crop came from." },
+        "text_block_ids": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^b[0-9]{2,}$" },
+          "description": "Picture cards: associated source-page text block ids."
+        },
+        "fallback": {
+          "type": "boolean",
+          "description": "Picture cards: true when this node is a page-spanning crop or a full page rather than an accepted sub-picture."
         },
         "text": {
           "type": "string",

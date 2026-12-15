@@ -369,6 +369,7 @@ def cmd_album(args: argparse.Namespace) -> int:
                 picture_min_area=args.picture_min_area,
                 picture_max_area=args.picture_max_area,
                 picture_min_score=args.picture_min_score,
+                card_unit=args.cards,
                 log=(lambda message: _eprint(f"pocr:{message}")) if not args.quiet else None,
             )
             summaries.append(summary)
@@ -523,8 +524,9 @@ def build_parser() -> argparse.ArgumentParser:
     album = sub.add_parser(
         "album",
         help="artbook mode: page scans -> cards.json + album.md",
-        description="Turn picture-heavy PDFs (artbooks, albums) into a page-card "
-                    "JSON model and human-readable markdown with images and captions.",
+        description="Turn picture-heavy PDFs (artbooks, albums) into a card JSON "
+                    "model (per page, or per cropped picture with --cards picture) "
+                    "and human-readable markdown with images and captions.",
     )
     album.add_argument("inputs", nargs="+", metavar="PDF", help="artbook PDF file(s)")
     album.add_argument("--out", required=True, metavar="DIR",
@@ -542,6 +544,10 @@ def build_parser() -> argparse.ArgumentParser:
                        help="extract sub-pictures per page: none (default), layout "
                             "(PP-DocLayout), layout+sam2 (layout boxes + SAM 2 masks), "
                             "sam2 (automatic masks), grounding (Grounding DINO)")
+    album.add_argument("--cards", default="page", choices=["page", "picture"],
+                       help="what each cards.json card represents: page (default) "
+                            "keeps one card per PDF page; picture emits one card per "
+                            "cropped picture (full page when no sub-picture is found)")
     album.add_argument("--picture-model", default="PP-DocLayout_plus-L",
                        help="layout model used by --pictures layout")
     album.add_argument("--picture-min-score", type=float, default=0.3,

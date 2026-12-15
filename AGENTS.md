@@ -14,6 +14,7 @@ pocr paper.pdf --layout auto     # column-major order for two-column pages
 pocr album book.pdf --out DIR    # artbooks: cards.json + album.md + images/
 pocr album book.pdf --out DIR --pictures layout   # + cropped sub-pictures
 pocr album book.pdf --out DIR --pictures layout+sam2   # + SAM 2 alpha crops (branch)
+pocr album book.pdf --out DIR --pictures layout+sam2 --cards picture  # one card per crop
 pocr info --json        # GPU, versions, model cache
 pocr warmup             # fetch models + GPU probe
 ```
@@ -29,9 +30,18 @@ pocr warmup             # fetch models + GPU probe
   is given; it never searches the page, so recall is inherited from layout.
   Requires `uv sync --extra segmentation`. Full-corpus results:
   [evaluation/REPORT.md](evaluation/REPORT.md).
+- `--cards picture` (with `--pictures ...`) makes each accepted crop its own
+  card/node: `classification: "picture"`, `image.source: "crop"`, crop
+  `image` dimensions, associated `text`, and `source_page`/`bbox_px` pointing
+  back to the page. `text_blocks` is empty (the text is in `text`). Pages with
+  no accepted crop get their largest page-spanning proposal, else one
+  full-page card, so no page disappears. The default `--cards page` contract
+  is unchanged.
 - Album `cards.json` files render directly in dsh-plaza's PureRef view: open
-  Plaza → PureRef and click/drag `cards.json` in the file explorer. Hybrid
-  pictures (`mode: "sam2"`) are drawn as teal overlays; `T` toggles overlays.
+  Plaza → PureRef and click/drag `cards.json` in the file explorer. In page
+  mode, hybrid pictures (`mode: "sam2"`) are drawn as teal overlays and `T`
+  toggles overlays; in picture mode each node is the crop itself and its text
+  footer can be expanded/collapsed.
 - Lines are sorted geometrically by default, so two-column pages interleave.
   Pass `--layout auto` (or `columns`) for papers/reports; the page's `layout`
   metadata says whether a split was applied. Mixed layouts (title pages,
