@@ -224,11 +224,12 @@ How it works:
   `pictures[]` (`text_block_ids`). Off by default; it is a document layout model,
   so dense collages can be merged or missed.
 - **Hybrid crops (opt-in, branch)** — `--pictures layout+sam2` keeps those
-  proposals but refines each with a SAM 2 box prompt, saving an alpha PNG crop
-  (`mode: "sam2"`, `mask`, `sam_score`) and falling back to the rectangle when
-  the mask is weak. SAM only segments **inside the proposed boxes**; it never
-  searches the page, so detection is unchanged and recall is inherited from
-  Tier 2 (see the [evaluation](evaluation/REPORT.md)).
+  proposals but refines each with a SAM 2 box prompt. For an accepted mask the
+  crop is the original image cropped to the mask's **tight bounding box** — an
+  opaque JPEG (`mode: "sam2"`, `mask` sidecar, `sam_score`) — and it falls back
+  to the layout rectangle when the mask is weak. SAM only segments **inside the
+  proposed boxes**; it never searches the page, so detection/recall is
+  inherited from Tier 2 (see the [evaluation](evaluation/REPORT.md)).
 - **Picture cards (`--cards picture`)** — emit one card per cropped picture,
   with the crop's own `image` (`source: "crop"`, its width/height), its
   associated OCR `text`, and a `classification` of `picture`. Cards keep
@@ -277,11 +278,12 @@ Album options: `--out` (required), `--lang japan`, `--limit N`, `--dpi 200`
 `--no-fallback`, `--json`, `-q`.
 
 **Experimental on `fzb/segmentation`:** `--pictures layout+sam2` (hybrid,
-recommended when masks/alpha crops matter), `--pictures sam2` (automatic masks)
+recommended when mask-derived crop boxes matter), `--pictures sam2` (automatic masks)
 and `--pictures grounding` (Grounding DINO zero-shot boxes) require the
 `segmentation` extra: `uv sync --extra segmentation`. Tier 2 (`layout`) remains
 the fast default; see [REQ-4](docs/requirements/REQ-4.md) and
-[REQ-5](docs/requirements/REQ-5.md).
+[REQ-5](docs/requirements/REQ-5.md). The crop is now the opaque SAM-mask
+bounding box ([REQ-7](docs/requirements/REQ-7.md)).
 
 `--pictures layout` extracts shapes like:
 
@@ -317,9 +319,10 @@ mode (the default) still renders page images with OCR text-block and teal
 
 The generated example under
 `/home/breezonto/workspace/dsh-workspace/assets/albums/akira-cards` has **464
-picture nodes** across 245 pages: 447 cropped illustrations (287 accepted
-sub-pictures plus 160 page-spanning fallback crops) and 17 full-page fallback
-nodes; 394 nodes carry associated OCR text.
+picture nodes** across 245 pages: 447 opaque JPEG crops (287 accepted
+sub-pictures plus 160 page-spanning fallback crops, cropped to the SAM-mask
+bounding box) and 17 full-page fallback nodes; 394 nodes carry associated OCR
+text.
 
 ## Performance (measured)
 
@@ -333,7 +336,7 @@ On this machine: RTX 3060 Laptop (6 GB VRAM), WSL2, PP-OCRv6 medium det+rec.
 | 22-page two-column paper PDF @ 200 DPI | ~64 s total (~2.9 s/page), 2,660 lines |
 | Gutter detection (`--layout auto`) | < 1 ms per page, no extra model |
 | Artbook album mode, 245 pages (2 volumes) | ~119 s total (~0.48 s/page), 180 MB images |
-| Picture-card mode, same 245 pages (`--cards picture`) | ~316 s total (~1.3 s/page), 464 nodes, 738 MB |
+| Picture-card mode, same 245 pages (`--cards picture`) | ~211 s total (~0.86 s/page), 464 nodes, 307 MB |
 | GPU utilisation during inference (sampled) | ~51 %, ~2.1 GB VRAM |
 | Disk | `.venv` 6.7 GB (bundled CUDA), models 133 MB |
 
@@ -420,4 +423,5 @@ so it can run in a fresh environment. See
 | [docs/requirements/REQ-4.md](docs/requirements/REQ-4.md) | Tier 3 experiment (SAM 2 / Grounding DINO): metrics, findings, recommendation |
 | [docs/requirements/REQ-5.md](docs/requirements/REQ-5.md) | layout+sam2 hybrid: mask acceptance, fallback, crop results |
 | [docs/requirements/REQ-6.md](docs/requirements/REQ-6.md) | picture-card output: one node per crop, full-page fallback |
+| [docs/requirements/REQ-7.md](docs/requirements/REQ-7.md) | SAM 2 mask-bbox opaque crops (supersedes alpha-cutout crops) |
 | [evaluation/REPORT.md](evaluation/REPORT.md) | full-corpus evaluation: 245 pages, integrity, recall gap, crop quality, recommendations |

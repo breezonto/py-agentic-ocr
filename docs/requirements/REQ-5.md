@@ -1,5 +1,11 @@
 # REQ-5 — Layout+SAM2 hybrid crops
 
+> **Revision:** the alpha-cutout crop described here was superseded by
+> [REQ-7](REQ-7.md). `layout+sam2` now saves an opaque JPEG cropped to the SAM
+> mask's tight bounding box, with the mask as a same-size sidecar. The
+> detection/recall results below remain valid; RGBA-specific metrics describe
+> the original implementation.
+
 ## Summary
 
 Tier 2 proposals are good enough to locate most illustrations but their crops are

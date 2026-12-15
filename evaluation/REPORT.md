@@ -5,6 +5,12 @@
 **Environment:** torch 2.7.1+cu126, SAM 2.1 tiny, Grounding DINO tiny,
 transformers 5.27.1, RTX 3060 Laptop 6 GB, WSL2.
 
+> **Revision note (2026-12-15):** [REQ-7](../docs/requirements/REQ-7.md)
+> replaced the alpha-cutout crop with an opaque JPEG cropped to the SAM 2
+> mask's tight bounding box (mask retained as a sidecar). Detection/recall
+> results and runtime below remain valid; RGBA/alpha-specific crop metrics and
+> galleries describe the pre-revision outputs.
+
 ## TL;DR
 
 - **Tier 2** (`PP-DocLayout` proposals) found 287 pictures on 68 pages in
@@ -13,7 +19,8 @@ transformers 5.27.1, RTX 3060 Laptop 6 GB, WSL2.
 - The hybrid is a **crop refiner, not a detector**. SAM 2 receives each layout
   box as a prompt; it never searches the page for unproposed pictures.
 - Crop quality improved: page-background pixels inside crops went from
-  **20.6 % to 15.1 %** (−27 % relative); every crop has an alpha mask.
+  **20.6 % to 15.1 %** (−27 % relative); in that pre-revision run every crop
+  had an alpha mask.
 - **Recall is the real bottleneck:** Grounding DINO found pictures on
   **104 pages that Tier 2/hybrid missed entirely**; a six-page audit of those
   pages found genuine comic-panel/poster content on all six.

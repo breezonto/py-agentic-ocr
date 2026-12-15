@@ -127,9 +127,13 @@ def analyze_method(root: Path, method: str) -> tuple[list[dict], dict]:
                         mask = Image.open(mask_path).convert("L")
                         if mask.size != crop.size:
                             page_errors.append(f"picture {picture['id']} mask size mismatch")
-                        alpha = np.asarray(crop.convert("RGBA"))[..., 3]
-                        if not np.array_equal(alpha, np.asarray(mask)):
-                            page_errors.append(f"picture {picture['id']} alpha != mask")
+                        # Historical RGBA cutouts stored the mask as alpha; the
+                        # revised opaque bbox crops do not. Check the mask only
+                        # when an alpha channel is actually present.
+                        if crop.mode == "RGBA":
+                            alpha = np.asarray(crop)[..., 3]
+                            if not np.array_equal(alpha, np.asarray(mask)):
+                                page_errors.append(f"picture {picture['id']} alpha != mask")
                         fills.append(float((np.asarray(mask) > 127).mean()))
                 bg_fraction, transparency = background_fraction(crop, background)
                 backgrounds.append(bg_fraction)

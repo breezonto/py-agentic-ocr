@@ -240,11 +240,11 @@ card is still the parent; existing fields are unchanged.
 | `id` | string `^p[0-9]{4,}-[0-9]{2,}$` | Parent card id + two-digit picture ordinal (`p0042-01`). |
 | `label` | string | Detector label: `image` (PP-DocLayout), `sam2` (SAM 2 masks), or a grounding phrase such as `manga cover`. |
 | `score` | number 0–1 | Detector confidence. |
-| `mode` | `layout` \| `sam2` | `layout` = rectangular crop; `sam2` = layout box refined by a SAM 2 mask. |
+| `mode` | `layout` \| `sam2` | `layout` = rectangular layout crop; `sam2` = crop rectangle is the tight bounding box of the SAM 2 mask. |
 | `bbox_px` | `[x0, y0, x1, y1]` | Crop rectangle in page-image pixels. |
 | `anchor` | `[x, y]` 0–1 | Normalised picture centre, for canvas placement. |
-| `image` | string | Cropped image path relative to the album directory. For `sam2` this is an RGBA PNG with the mask as alpha. |
-| `mask` | string (optional) | Grayscale mask PNG (`sam2` only); white = picture. |
+| `image` | string | Cropped image path relative to the album directory: an opaque rectangle (JPEG) cropped from the page. |
+| `mask` | string (optional) | Grayscale mask PNG (`sam2` only), same dimensions as the crop; white = picture. It describes the silhouette inside the crop and is not an alpha cutout. |
 | `sam_score` | number 0–1 (optional) | SAM 2 mask-quality score (`sam2` only). |
 | `text` | string | Text blocks assigned to this picture (blank-line joined). |
 | `text_block_ids` | string[] | Ids of the assigned `text_blocks[]` entries. |
@@ -254,15 +254,17 @@ centre, otherwise to the nearest picture edge within 10 % of the page diagonal.
 Blocks that match no picture remain page-level and are listed on the card only.
 
 With `--pictures layout+sam2`, the layout box is used as a SAM 2 box prompt and
-the mask is clipped to that box. `bbox_px` therefore stays the layout proposal
-(detection geometry and anchors are unchanged), while `image` is transparent
-outside the mask. If the mask score is below `--hybrid-mask-min-score` or the
-mask covers less than 15 % of the box, the card falls back to `mode: "layout"`
-with an opaque JPEG. The `sam2` mask is not a new proposal: SAM only segments
-inside the boxes it is given and never searches the rest of the page, so a
-picture the layout detector missed cannot be recovered by the refiner. The
-[full-corpus evaluation](../evaluation/REPORT.md) measured this as a 104-page
-recall gap that only a proposal source (Grounding DINO) recovered.
+the mask is clipped to that box. If the mask is accepted, the picture's
+`bbox_px`/`anchor` and crop become the **tight bounding box of the mask**; the
+album saves the original page cropped to that rectangle as an opaque JPEG, with
+a same-size mask sidecar. It is not a transparent cutout. If the mask score is
+below `--hybrid-mask-min-score`, covers less than 15 % of the box, or its bbox
+is degenerate, the card falls back to the layout rectangle (`mode: "layout"`),
+including its original `bbox_px`. The `sam2` mask is not a new proposal: SAM
+only segments inside the boxes it is given and never searches the rest of the
+page, so a picture the layout detector missed cannot be recovered by the
+refiner. The [full-corpus evaluation](../evaluation/REPORT.md) measured this as
+a 104-page recall gap that only a proposal source (Grounding DINO) recovered.
 
 ### 4.7 Picture cards (`--cards picture`)
 
@@ -280,9 +282,9 @@ dropping them.
   "id": "p0042-01",
   "page": 42,
   "classification": "picture",
-  "image": {"path": "images/0042-01.png", "width": 1042, "height": 938,
+  "image": {"path": "images/0042-01.jpg", "width": 340, "height": 464,
             "source": "crop", "dpi": 300.0},
-  "bbox_pt": [22.8, 128.2, 291.0, 353.3],
+  "bbox_pt": [22.8, 133.9, 104.4, 245.3],
   "bbox_px": [95, 558, 435, 1022],
   "anchor": [0.207, 0.4984],
   "label": "image",
@@ -419,7 +421,8 @@ invariants follow the list.
     page image.
 17. When `pictures[].mode == "sam2"`, `mask` and `sam_score` are present, the
     mask file exists with the same pixel dimensions as `image`/`bbox_px`, and
-    the image alpha equals the mask.
+    the crop is opaque (no alpha cutout). The mask marks the silhouette inside
+    that crop, which is the tight bounding box of the mask.
 18. `pictures[].mode` is absent only for legacy outputs; new album runs always
     set it.
 19. Picture mode sets `album.card_unit == "picture"`. Every card has
@@ -483,7 +486,7 @@ ranges.
 | `text` | Blocks joined with a blank line. |
 | `neighbors` | Second pass after all cards exist. |
 | `pictures[]` | `LayoutPictureDetector` proposes regions, `filter_regions()` drops small/large/low-score/overlapping boxes, `assign_text_blocks()` attaches captions, and crops are saved as `images/<page>-NN.jpg`. |
-| `pictures[].mode/mask/sam_score` | With `layout+sam2`, `HybridPictureDetector.refine()` prompts SAM 2 with each box, clips the mask, and the album saves an RGBA PNG + mask sidecar; rejected masks keep the rectangle. |
+| `pictures[].mode/mask/sam_score` | With `layout+sam2`, `HybridPictureDetector.refine()` prompts SAM 2 with each box, clips the mask, and replaces `bbox_px` with the mask's tight bbox; the album saves an opaque JPEG crop + mask sidecar. Rejected/degenerate masks keep the layout rectangle. |
 | `--cards picture` | `_build_picture_cards()` projects every picture into a card (crop image + `text`); a page with no accepted picture gets its largest page-spanning proposal, else one full-page card. |
 
 ---
@@ -537,8 +540,8 @@ For a board of individual illustrations, generate with
 `pocr album … --pictures layout+sam2 --cards picture`: every PureRef node is
 then a cropped illustration (with a full-page fallback when no sub-picture was
 detected) and its associated text. Page-mode output remains available for
-consumers that want the page context plus picture boxes; the alpha crops/masks
-in `images/` are present in both modes.
+consumers that want the page context plus picture boxes; the opaque crop JPEGs
+and mask sidecars in `images/` are present in both modes.
 
 ---
 
@@ -551,7 +554,7 @@ in `images/` are present in both modes.
 - Consumers should ignore unknown properties and tolerate absent optional
   fields, which is why the schema does not set `additionalProperties: false`.
 - Candidate extensions:
-  - masks/alpha crops for non-rectangular pictures (current crops are axis-aligned);
+  - transparent cutout exports for non-rectangular pictures (current crops are opaque axis-aligned rectangles; masks are available as sidecars);
   - picture-level text confidence or caption metadata;
   - `board` coordinates / a saved PureRef layout;
   - OCR language confidence per block, or a normalised `caption` field;

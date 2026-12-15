@@ -13,7 +13,7 @@ pocr FILE_OR_DIR... [--json|--format jsonl] [--out DIR] [--min-confidence X]
 pocr paper.pdf --layout auto     # column-major order for two-column pages
 pocr album book.pdf --out DIR    # artbooks: cards.json + album.md + images/
 pocr album book.pdf --out DIR --pictures layout   # + cropped sub-pictures
-pocr album book.pdf --out DIR --pictures layout+sam2   # + SAM 2 alpha crops (branch)
+pocr album book.pdf --out DIR --pictures layout+sam2   # + SAM 2 bbox-refined crops (branch)
 pocr album book.pdf --out DIR --pictures layout+sam2 --cards picture  # one card per crop
 pocr info --json        # GPU, versions, model cache
 pocr warmup             # fetch models + GPU probe
@@ -26,10 +26,11 @@ pocr warmup             # fetch models + GPU probe
   is document-oriented and can merge or miss panels. Check `pictures[]` before
   trusting crops; captions are attached via `text_block_ids`.
 - On `fzb/segmentation`, `--pictures layout+sam2` refines each layout box with
-  SAM 2 (alpha PNG + `mask`/`sam_score`). SAM only segments inside the boxes it
-  is given; it never searches the page, so recall is inherited from layout.
-  Requires `uv sync --extra segmentation`. Full-corpus results:
-  [evaluation/REPORT.md](evaluation/REPORT.md).
+  SAM 2. An accepted mask crops the original image to the mask's tight bounding
+  box (opaque JPEG plus a `mask` sidecar, `mode: "sam2"`, `sam_score`). SAM only
+  segments inside the boxes it is given; it never searches the page, so recall
+  is inherited from layout. Requires `uv sync --extra segmentation`.
+  Full-corpus results: [evaluation/REPORT.md](evaluation/REPORT.md).
 - `--cards picture` (with `--pictures ...`) makes each accepted crop its own
   card/node: `classification: "picture"`, `image.source: "crop"`, crop
   `image` dimensions, associated `text`, and `source_page`/`bbox_px` pointing

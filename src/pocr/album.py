@@ -383,20 +383,15 @@ def process_album(
                         continue
                     stem = f"{index + 1:04d}-{picture_index + 1:02d}"
                     crop = image.crop((x0, y0, x1, y1))
+                    crop_path = images_dir / f"{stem}.jpg"
+                    crop.save(crop_path, "JPEG", quality=92)
                     mode = "layout"
                     mask_path: Path | None = None
                     if region.mask is not None:
                         mask_array = region.mask[y0:y1, x0:x1].astype("uint8") * 255
-                        crop_path = images_dir / f"{stem}.png"
-                        crop_rgba = crop.convert("RGBA")
-                        crop_rgba.putalpha(Image.fromarray(mask_array))
-                        crop_rgba.save(crop_path)
                         mask_path = images_dir / f"{stem}-mask.png"
                         Image.fromarray(mask_array).save(mask_path)
                         mode = "sam2"
-                    else:
-                        crop_path = images_dir / f"{stem}.jpg"
-                        crop.save(crop_path, "JPEG", quality=92)
                     owned_text = "\n\n".join(blocks[position]["text"] for position in owned)
                     picture = {
                         "id": f"p{index + 1:04d}-{picture_index + 1:02d}",

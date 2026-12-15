@@ -96,6 +96,16 @@ picture_markdown = next(picture_root.glob("*/album.md")).read_text(encoding="utf
 assert "## Picture p0001-01 (page 1)" in picture_markdown, picture_markdown[:400]
 
 from pocr.album import _build_picture_cards
+from pocr.pictures import _mask_subject_box
+
+import numpy as np
+
+mask = np.zeros((30, 40), dtype=bool)
+mask[2:25, 3:35] = True
+assert _mask_subject_box(mask, 100, 200) == (103.0, 202.0, 135.0, 225.0)
+small = np.zeros((10, 12), dtype=bool)
+small[2:5, 3:8] = True
+assert _mask_subject_box(small, 100, 200) is None
 
 fallback = _build_picture_cards([{
     "id": "p0009", "page": 9, "classification": "artwork",

@@ -211,13 +211,15 @@ PDF page ──▶ embedded JPEG? ──yes──▶ copy bytes (byte-exact, 300
   merged or missed. See [REQ-3](requirements/REQ-3.md).
 - **Hybrid crops (`--pictures layout+sam2`)** — the same layout proposals are
   passed to `SAM2ImagePredictor` as box prompts (one image embedding, one prompt
-  per box). The mask is clipped to the box, saved as RGBA PNG + mask sidecar,
-  and falls back to the rectangular crop when `sam_score` or mask coverage is
-  too low. SAM never searches outside the prompt boxes; it refines boundaries,
-  it does not find missed panels. Detection geometry stays the layout box, so
-  recall is proposal-bound. A full-corpus run measured 287/287 accepted masks
-  but a 104-page recall gap versus Grounding DINO proposals. See
-  [REQ-5](requirements/REQ-5.md) and
+  per box). For an accepted mask the crop rectangle (`bbox_px`/`anchor`) is the
+  mask's tight bounding box inside that prompt, and the saved image is the
+  opaque original page cropped to that rectangle (JPEG) plus a mask sidecar.
+  Low-score or degenerate masks fall back to the layout rectangle. SAM never
+  searches outside the prompt boxes; it refines boundaries, it does not find
+  missed panels. Recall stays proposal-bound. The original full-corpus run
+  measured 287/287 accepted masks but a 104-page recall gap versus Grounding
+  DINO proposals. See [REQ-5](requirements/REQ-5.md),
+  [REQ-7](requirements/REQ-7.md), and
   [evaluation/REPORT.md](../evaluation/REPORT.md).
 - **Picture cards (`--cards picture`)** — after detection, each accepted
   picture (and its SAM 2 mask, when present) becomes its own card: crop image,

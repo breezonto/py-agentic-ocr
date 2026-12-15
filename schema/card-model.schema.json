@@ -167,7 +167,7 @@
     },
     "picture": {
       "type": "object",
-      "description": "A cropped sub-picture detected on the page (album --pictures layout).",
+      "description": "A cropped sub-picture detected on the page (album --pictures layout|layout+sam2).",
       "required": ["id", "label", "score", "bbox_px", "anchor", "image", "text", "text_block_ids"],
       "properties": {
         "id": {
@@ -179,7 +179,7 @@
         "score": { "type": "number", "minimum": 0, "maximum": 1 },
         "mode": {
           "enum": ["layout", "sam2"],
-          "description": "Crop refinement: layout = rectangular, sam2 = layout box refined by a SAM 2 mask."
+          "description": "Crop refinement: layout = rectangular layout box, sam2 = crop rectangle is the tight bounding box of the SAM 2 mask (opaque image + mask sidecar)."
         },
         "bbox_px": {
           "allOf": [{ "$ref": "#/$defs/box4" }],
@@ -197,7 +197,7 @@
           "maxItems": 2
         },
         "image": { "type": "string", "description": "Cropped image path, relative to the album directory." },
-        "mask": { "type": "string", "description": "Optional PNG mask for sam2 crops (white = picture)." },
+        "mask": { "type": "string", "description": "Optional PNG mask for sam2 crops, same dimensions as the opaque crop (white = picture); it is not an alpha cutout." },
         "sam_score": { "type": "number", "minimum": 0, "maximum": 1, "description": "SAM 2 mask quality score." },
         "text": { "type": "string", "description": "Captions/blocks assigned to this picture, joined by blank lines." },
         "text_block_ids": {
@@ -244,11 +244,11 @@
         "label": { "type": "string", "description": "Picture cards: detector label or 'page' for a fallback." },
         "mode": {
           "enum": ["layout", "sam2", "page"],
-          "description": "Picture cards: proposal/mask method; page marks a full-page fallback."
+          "description": "Picture cards: layout = layout rectangle, sam2 = mask-bbox crop, page marks a full-page fallback."
         },
         "score": { "type": "number", "minimum": 0, "maximum": 1, "description": "Picture cards: detector confidence." },
         "sam_score": { "type": "number", "minimum": 0, "maximum": 1, "description": "Picture cards: SAM 2 mask quality score." },
-        "mask": { "type": "string", "description": "Picture cards: grayscale SAM 2 mask path relative to the album directory." },
+        "mask": { "type": "string", "description": "Picture cards: grayscale SAM 2 mask path relative to the album directory; same size as the crop, not an alpha cutout." },
         "source_page": { "type": "string", "pattern": "^p[0-9]{4,}$", "description": "Picture cards: the page card this crop came from." },
         "text_block_ids": {
           "type": "array",

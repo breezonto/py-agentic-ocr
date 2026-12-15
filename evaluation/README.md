@@ -3,6 +3,11 @@
 Summary of the full-corpus picture-extraction experiment (245 pages, two
 volumes). Full details: [REPORT.md](REPORT.md).
 
+> Crop format was revised after this experiment: `layout+sam2` now saves an
+> opaque JPEG cropped to the SAM 2 mask's tight bounding box, with the mask as
+> a sidecar ([REQ-7](../docs/requirements/REQ-7.md)). The alpha-crop metrics
+> below are historical; detection/recall numbers remain valid.
+
 ## Key numbers
 
 | Method | Pictures | Pages with pictures | Runtime (245 pages) | Invalid outputs |

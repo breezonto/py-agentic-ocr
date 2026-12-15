@@ -348,9 +348,10 @@ class HybridPictureDetector:
     """Tier 2 proposals refined by SAM 2 box-prompted masks.
 
     Layout supplies *where* (and therefore recall/locality identical to Tier 2);
-    SAM supplies pixel-accurate boundaries inside each accepted box. Rejected or
-    failed masks fall back to the rectangular layout crop, so every proposal is
-    still usable.
+    SAM supplies the picture silhouette inside each accepted box. The crop is
+    the *bounding box of that mask* (an opaque rectangle, not an alpha cutout);
+    rejected or failed masks fall back to the rectangular layout crop, so every
+    proposal is still usable.
     """
 
     allowed_labels: set[str] | None = PICTURE_LABELS
@@ -404,22 +405,47 @@ class HybridPictureDetector:
             x1i, y1i = min(width, int(round(x1))), min(height, int(round(y1)))
             inside = mask[y0i:y1i, x0i:x1i]
             fill = float(inside.sum()) / max(1.0, float((x1i - x0i) * (y1i - y0i)))
-            # Refuse only clearly degenerate masks; the crop stays inside the
-            # layout box either way, so the card geometry is unchanged.
+            # Refuse only clearly degenerate masks; an accepted mask tightens
+            # the crop bbox to the mask silhouette (still inside the prompt).
             if score < self.min_mask_score or not (0.15 <= fill <= 1.25):
+                refined.append(region)
+                continue
+            tight = _mask_subject_box(inside, x0i, y0i)
+            if tight is None:
                 refined.append(region)
                 continue
             refined.append(
                 PictureRegion(
-                    bbox=region.bbox,
+                    bbox=tight,
                     score=region.score,
                     label=region.label,
                     mask=mask,
                     mask_score=score,
-                    mask_bbox=region.bbox,
+                    mask_bbox=tight,
                 )
             )
         return refined
+
+
+def _mask_subject_box(
+    mask: Any,
+    offset_x: int = 0,
+    offset_y: int = 0,
+    min_size: int = 20,
+) -> tuple[float, float, float, float] | None:
+    """Tight page-pixel bbox of a boolean mask slice, or None if degenerate."""
+    import numpy as np
+
+    ys, xs = np.nonzero(mask)
+    if xs.size == 0:
+        return None
+    x0 = offset_x + int(xs.min())
+    y0 = offset_y + int(ys.min())
+    x1 = offset_x + int(xs.max()) + 1
+    y1 = offset_y + int(ys.max()) + 1
+    if x1 - x0 < min_size or y1 - y0 < min_size:
+        return None
+    return float(x0), float(y0), float(x1), float(y1)
 
 
 def _mask_box(mask: dict[str, Any]) -> tuple[float, float, float, float]:

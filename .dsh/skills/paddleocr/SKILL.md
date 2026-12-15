@@ -53,7 +53,9 @@ Add `--pictures layout` to also crop sub-pictures per page into `pictures[]`
 (PaddleOCR PP-DocLayout; coarse on dense collages — verify crops before relying
 on them).
 On the `fzb/segmentation` branch, `--pictures layout+sam2` adds SAM 2 mask
-refinement (alpha PNG crops, `mode`/`mask`/`sam_score` fields).
+refinement: an accepted mask crops the original page to the mask's tight
+bounding box (opaque JPEG, `mode`/`mask`/`sam_score` fields); the mask is a
+sidecar, not an alpha cutout.
 It only segments inside the layout boxes it is given (no page-wide search), so
 it refines crops but does not improve recall; evaluation:
 `/home/breezonto/workspace/ocr/evaluation/REPORT.md`.
